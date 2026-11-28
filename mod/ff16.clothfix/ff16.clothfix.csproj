@@ -10,14 +10,11 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <!-- Reloaded-II sets RELOADEDIIMODS on first launch; builds go straight into its Mods folder. -->
+    <OutputPath>$(RELOADEDIIMODS)/ff16.clothfix</OutputPath>
 
     <!-- IL trimming for publishing (see BuildLinked.ps1). -->
     <ReloadedILLink>false</ReloadedILLink>
-  </PropertyGroup>
-
-  <!-- Reloaded-II sets RELOADEDIIMODS; builds go straight into its Mods folder when it is defined. -->
-  <PropertyGroup Condition="'$(RELOADEDIIMODS)' != ''">
-    <OutputPath>$(RELOADEDIIMODS)/ff16.clothfix</OutputPath>
   </PropertyGroup>
 
   <ItemGroup>

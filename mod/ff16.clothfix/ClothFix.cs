@@ -133,7 +133,7 @@ public sealed unsafe class ClothFix : IDisposable
             ? state.Poses.Blend(solver->Particles, Math.Clamp(state.Accumulator / step, 0f, 1f), stepped: steps > 0)
             : default;
 
-        _statistics.AddUpdate(steps, blended, animated);
+        _statistics.AddUpdate(dt, steps, blended, animated);
     }
 
     /// <summary>

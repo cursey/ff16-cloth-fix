@@ -10,13 +10,15 @@ public sealed class ClothStatistics
 {
     private long _solverUpdates;
     private long _fixedSteps;
+    private long _frameTimeMicroseconds;
     private long _blendedParticles;
     private long _animatedParticles;
     private long _windowStart = Stopwatch.GetTimestamp();
 
-    public void AddUpdate(int fixedSteps, int blendedParticles, int animatedParticles)
+    public void AddUpdate(float frameTime, int fixedSteps, int blendedParticles, int animatedParticles)
     {
         Interlocked.Increment(ref _solverUpdates);
+        Interlocked.Add(ref _frameTimeMicroseconds, (long)(frameTime * 1e6f));
         Interlocked.Add(ref _fixedSteps, fixedSteps);
         Interlocked.Add(ref _blendedParticles, blendedParticles);
         Interlocked.Add(ref _animatedParticles, animatedParticles);
@@ -31,8 +33,11 @@ public sealed class ClothStatistics
 
         var updates = PerSecond(ref _solverUpdates);
         var steps = PerSecond(ref _fixedSteps);
-        return $"{solverCount} solvers, {updates:F0} updates/s, {steps:F0} fixed steps/s " +
-               $"({(solverCount > 0 ? steps / solverCount : 0):F1}/s per solver), " +
+        var frameTime = PerSecond(ref _frameTimeMicroseconds) / 1e6;
+        double PerSolver(double rate) => solverCount > 0 ? rate / solverCount : 0;
+
+        return $"{solverCount} solvers, {updates:F0} updates/s, per solver: {PerSolver(steps):F1} fixed steps/s " +
+               $"from {PerSolver(frameTime):F2} s/s of frame time; " +
                $"{PerSecond(ref _blendedParticles):F0} particles blended/s, {PerSecond(ref _animatedParticles):F0} animated/s";
     }
 }

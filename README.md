@@ -33,7 +33,32 @@ Correcting that timestep makes the cloth advance by real time (measured: 1.5 s o
 
 Confirmed in game at ~200 fps: the cloth swings and settles as it should and is as smooth as the rest of the scene. `enabled=0` gives vanilla behaviour for comparison. `fixed_hz=0` gives the timestep-only fix.
 
-## Build
+## Reloaded-II mod
+
+`mod/ff16.clothfix` is the same fix as a C# [Reloaded-II](https://github.com/Reloaded-Project/Reloaded-II) mod. It finds the three Bonamik functions by signature, so it fails safe (logs and leaves the game alone) on an unknown game version.
+
+Requirements: Reloaded-II with the .NET 9 Desktop Runtime, plus the `reloaded.sharedlib.hooks` and `Reloaded.Memory.SigScan.ReloadedII` mods.
+
+```powershell
+dotnet build mod/ff16.clothfix -c Release   # builds into $env:RELOADEDIIMODS\ff16.clothfix
+```
+
+Enable "FF16 Cloth Fix" for FINAL FANTASY XVI in Reloaded-II and launch the game from there. Settings are under the mod's Configure menu (stored in `Reloaded-II\User\Mods\ff16.clothfix\Config.json`) and apply to the running game when saved. Every 5 s the mod logs solver counts, fixed steps per second and blended particles to the Reloaded console and log.
+
+Don't inject `ff16fix_inject.exe` into a game that runs the mod: both patch the same functions.
+
+| Setting | ini key | Default |
+| --- | --- | --- |
+| Enabled | `enabled` | on |
+| Simulation Rate (Hz) | `fixed_hz` | 30 |
+| Interpolate | `interpolate` | on |
+| Max Steps Per Frame | `max_steps` | 4 |
+| Min / Max Frame Time (s) | `min_dt` / `max_dt` | 0.002 / 0.05 |
+| Time Scale | `time_scale` | 1 |
+| Force Parameter Set (fps) | `param_fps` | 0 |
+| Stats Log Interval (s) | `log_interval` | 5 |
+
+## Build (injected C DLL)
 
 ```powershell
 cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=RelWithDebInfo
