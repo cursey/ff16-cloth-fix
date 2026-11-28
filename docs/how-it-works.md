@@ -1,6 +1,6 @@
 # How it works
 
-Character cloth and other secondary motion in Final Fantasy XVI is simulated by Square Enix's Bonamik solver. Addresses below are for `ffxvi.exe` 1.03. The mod finds the functions by signature (see `src/ff16.clothfix/Bonamik`).
+Character cloth and other secondary motion in Final Fantasy XVI is simulated by Square Enix's Bonamik solver. Addresses below are for `ffxvi.exe` 1.03. The mod finds the functions by signature (see `FF16ClothFix/Bonamik`).
 
 ## The bug
 

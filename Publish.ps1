@@ -8,7 +8,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
-$project = Join-Path $root 'src/ff16.clothfix/ff16.clothfix.csproj'
+$project = Join-Path $root 'FF16ClothFix/FF16ClothFix.csproj'
 $publish = Join-Path $root 'Publish'
 $staging = Join-Path $publish 'ff16.clothfix'
 $zip = Join-Path $publish 'ff16.clothfix.zip'

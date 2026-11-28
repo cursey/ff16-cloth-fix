@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <RootNamespace>FF16ClothFix</RootNamespace>
+    <!-- Reloaded-II loads the mod by this name (ModConfig.json ModDll), so it keeps the mod id. -->
     <AssemblyName>ff16.clothfix</AssemblyName>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <!-- The mod folder must hold the Reloaded interface assemblies it references. -->
