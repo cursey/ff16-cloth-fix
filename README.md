@@ -58,6 +58,8 @@ Settings live in `build/bin/ff16fix.ini`. `enabled=0` only observes and logs. Th
 
 The host watches `ff16fix_logic.dll` and `ff16fix.ini`. If you rebuild the logic DLL or save the ini while the game runs, the host waits for in-flight calls to finish and unloads the old copy. It then loads a fresh copy of the DLL, so the linker can keep overwriting the original.
 
+The host itself is locked while injected: to change `host.c`, eject, rebuild, then inject again.
+
 ## Layout
 
 - `src/ff16fix.h`: host/logic interface

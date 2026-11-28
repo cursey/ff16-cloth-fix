@@ -288,9 +288,6 @@ static void Host_ReloadLogic(void)
                 Sleep(100);
             }
         }
-        if (!copied) {
-            SetLastError(GetLastError());
-        }
     }
     if (GetFileAttributesA(host_loaded_copy) == INVALID_FILE_ATTRIBUTES) {
         Host_Log("logic: cannot copy %s (%lu)", host_logic_path, GetLastError());
