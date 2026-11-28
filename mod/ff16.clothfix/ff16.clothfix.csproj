@@ -1,0 +1,43 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Reloaded-II's loader hosts .NET 9 (rollForward: Minor), so stay on net9.0. -->
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <LangVersion>13.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+
+    <!-- IL trimming for publishing (see BuildLinked.ps1). -->
+    <ReloadedILLink>false</ReloadedILLink>
+  </PropertyGroup>
+
+  <!-- Reloaded-II sets RELOADEDIIMODS; builds go straight into its Mods folder when it is defined. -->
+  <PropertyGroup Condition="'$(RELOADEDIIMODS)' != ''">
+    <OutputPath>$(RELOADEDIIMODS)/ff16.clothfix</OutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ReloadedLinkRoots Include="ff16.clothfix" />
+  </ItemGroup>
+
+  <Import Project="Reloaded.Trimming.targets" />
+  <Import Project="Reloaded.Checks.targets" />
+
+  <ItemGroup>
+    <None Remove="ModConfig.json;Publish.ps1;BuildLinked.ps1;Reloaded.Trimming.targets;Reloaded.Checks.targets" />
+    <Content Include="ModConfig.json" CopyToOutputDirectory="Always" />
+    <None Update="Preview.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.ILLink.Tasks" Version="9.0.3" />
+    <PackageReference Include="Reloaded.Memory.SigScan.ReloadedII.Interfaces" Version="1.2.0" />
+    <PackageReference Include="Reloaded.Mod.Interfaces" Version="2.4.0" ExcludeAssets="runtime" />
+    <PackageReference Include="Reloaded.SharedLib.Hooks" Version="1.9.0" />
+  </ItemGroup>
+
+</Project>

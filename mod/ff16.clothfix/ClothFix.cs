@@ -1,0 +1,200 @@
+using System.Collections.Concurrent;
+using ff16.clothfix.Bonamik;
+using Reloaded.Hooks.Definitions;
+
+namespace ff16.clothfix;
+
+/// <summary>
+/// Makes Bonamik cloth frame-rate independent.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The game advances cloth by a reference timestep snapped to 20/30/40/50/60 fps, so above
+/// 60 fps every frame advances 1/60 s and cloth runs several times too fast. The solver also
+/// does a fixed amount of constraint work per update and is tuned for 30 updates a second, so
+/// even a correct timestep looks stiff at high frame rates.
+/// </para>
+/// <para>
+/// The fix runs each solver in fixed steps (1/30 s by default) from accumulated real time,
+/// blends the output pose between the last two steps, and feeds the step it actually took to
+/// the reference timestep instead of the fps bucket.
+/// </para>
+/// </remarks>
+public sealed unsafe class ClothFix : IDisposable
+{
+    /// <summary>A solver not updated for this long is assumed destroyed and its state dropped.</summary>
+    private static readonly TimeSpan StaleSolverAge = TimeSpan.FromSeconds(5);
+
+    private readonly ConcurrentDictionary<nint, SolverState> _solvers = new();
+    private readonly ClothStatistics _statistics = new();
+    private readonly Action<string> _log;
+    private readonly Timer _housekeeping;
+
+    private ClothSettings _settings;
+    private IHook<BonamikFunctions.Solve>? _solveHook;
+    private IHook<BonamikFunctions.UpdateTimestep>? _updateTimestepHook;
+    private delegate* unmanaged<BonamikSolver*, void> _applyParameterRate;
+
+    public ClothFix(ClothSettings settings, Action<string> log)
+    {
+        _log = log;
+        _settings = settings;
+        _housekeeping = new Timer(_ => DoHousekeeping());
+        ScheduleHousekeeping(settings);
+    }
+
+    /// <summary>The settings in effect. Replacing them restarts fixed-rate stepping from a clean state.</summary>
+    public ClothSettings Settings
+    {
+        get => Volatile.Read(ref _settings);
+        set
+        {
+            Volatile.Write(ref _settings, value);
+            _solvers.Clear();
+            ScheduleHousekeeping(value);
+        }
+    }
+
+    // Each hook is stored before it is activated: the game may call it from another thread at once.
+
+    public void HookSolve(IReloadedHooks hooks, nint address)
+    {
+        _solveHook = hooks.CreateHook<BonamikFunctions.Solve>(Solve, address);
+        _solveHook.Activate();
+    }
+
+    public void HookUpdateTimestep(IReloadedHooks hooks, nint address)
+    {
+        _updateTimestepHook = hooks.CreateHook<BonamikFunctions.UpdateTimestep>(UpdateTimestep, address);
+        _updateTimestepHook.Activate();
+    }
+
+    public void UseApplyParameterRate(nint address) =>
+        _applyParameterRate = (delegate* unmanaged<BonamikSolver*, void>)address;
+
+    /// <summary>Hands every solver back to the game's own code.</summary>
+    public void Suspend()
+    {
+        _solveHook?.Disable();
+        _updateTimestepHook?.Disable();
+    }
+
+    public void Resume()
+    {
+        _solvers.Clear();
+        _solveHook?.Enable();
+        _updateTimestepHook?.Enable();
+    }
+
+    public void Dispose() => _housekeeping.Dispose();
+
+    /// <summary>
+    /// Solver entry: simulates whole fixed steps from the accumulated frame time. On frames with
+    /// no step due the solver gets dt = 0, which only re-outputs its pose.
+    /// </summary>
+    private void Solve(BonamikSolver* solver, float dt, byte flag)
+    {
+        var settings = Settings;
+        var solve = _solveHook!.OriginalFunction;
+
+        if (!settings.UsesFixedRate || !(dt > 1e-8f)) // also passes NaN through
+        {
+            solve(solver, dt, flag);
+            return;
+        }
+
+        var state = _solvers.GetOrAdd((nint)solver, static _ => new SolverState());
+        state.LastUpdateTicks = Environment.TickCount64;
+
+        var step = settings.FixedStep;
+        state.Accumulator += dt;
+        var steps = (int)(state.Accumulator / step);
+        if (steps > settings.MaxStepsPerFrame)
+        {
+            steps = settings.MaxStepsPerFrame;
+            state.Accumulator = 0f; // drop the backlog after a hitch
+        }
+        else
+        {
+            state.Accumulator -= steps * step;
+        }
+
+        if (steps == 0)
+            solve(solver, 0f, flag);
+
+        for (var i = 0; i < steps; i++)
+        {
+            solve(solver, step, flag);
+            if (settings.Interpolate)
+                state.Poses.Capture(solver->Particles);
+        }
+
+        var (blended, animated) = settings.Interpolate
+            ? state.Poses.Blend(solver->Particles, Math.Clamp(state.Accumulator / step, 0f, 1f), stepped: steps > 0)
+            : default;
+
+        _statistics.AddUpdate(steps, blended, animated);
+    }
+
+    /// <summary>
+    /// Timestep estimator: replaces the fps-bucket reference timestep with the real (with fixed
+    /// stepping: the fixed) step, and optionally pins the per-fps tuning blend.
+    /// </summary>
+    private void UpdateTimestep(BonamikSolver* solver, float* dt, float* step, float* frameNorm, float* scaledDt)
+    {
+        var settings = Settings;
+        float? timestep = settings.Enabled ? SmoothFrameTime(*solver, *dt, settings) : null;
+        var forcedParameterFrameTime = settings.ParameterSetFps > 0f && _applyParameterRate is not null
+            ? 1f / settings.ParameterSetFps
+            : (float?)null;
+
+        if (timestep is { } reference)
+        {
+            solver->ReferenceTimestep = reference * settings.TimeScale;
+            solver->BucketStableFrames = 0; // keeps the game from ramping the reference toward its bucket
+        }
+
+        if (forcedParameterFrameTime is not null)
+            solver->ParameterStableFrames = 0; // keeps the game from re-blending the tuning itself
+
+        _updateTimestepHook!.OriginalFunction(solver, dt, step, frameNorm, scaledDt);
+
+        if (forcedParameterFrameTime is { } parameterFrameTime &&
+            solver->ParameterFrameTime != parameterFrameTime && solver->ParameterSetCount != 0)
+        {
+            solver->ParameterFrameTime = parameterFrameTime;
+            _applyParameterRate(solver);
+        }
+
+        if (timestep is { } smoothed)
+            solver->SmoothedFrameTime = smoothed; // carry our smoothing, without the game's 1/120 s floor, into the next call
+    }
+
+    /// <summary>The game's exponential frame-time smoothing, without its 1/120 s floor.</summary>
+    private static float SmoothFrameTime(in BonamikSolver solver, float dt, ClothSettings settings)
+    {
+        var alpha = Math.Clamp(solver.FrameTimeSmoothing, 0.1f, 1f);
+        var previous = solver.SmoothedFrameTime is > 0f and <= 1f ? solver.SmoothedFrameTime : dt;
+        return previous + alpha * (Math.Clamp(dt, settings.MinFrameTime, settings.MaxFrameTime) - previous);
+    }
+
+    private void ScheduleHousekeeping(ClothSettings settings)
+    {
+        var period = settings.StatsLogInterval > 0 ? TimeSpan.FromSeconds(settings.StatsLogInterval) : StaleSolverAge;
+        _housekeeping.Change(period, period);
+    }
+
+    private void DoHousekeeping()
+    {
+        var staleBefore = Environment.TickCount64 - (long)StaleSolverAge.TotalMilliseconds;
+        foreach (var (solver, state) in _solvers)
+        {
+            if (state.LastUpdateTicks < staleBefore)
+                _solvers.TryRemove(solver, out _);
+        }
+
+        var report = _statistics.TakeReport(_solvers.Count);
+        if (Settings.StatsLogInterval > 0)
+            _log(report);
+    }
+}
