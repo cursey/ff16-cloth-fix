@@ -19,7 +19,7 @@
  *   max_dt=0.05      ; largest frame time used (20 fps), the game's largest bucket
  *   time_scale=1     ; debug: scales the cloth timestep (0.25 = slow motion)
  *   param_fps=0      ; 0 = game blends its per-fps parameter sets; N = force the N fps blend
- *   fixed_hz=0       ; 0 = simulate every frame; N = simulate in fixed 1/N steps
+ *   fixed_hz=30      ; 0 = simulate every frame; N = simulate in fixed 1/N steps (30 = authored rate)
  *   max_steps=4      ; most fixed steps per frame
  *   interpolate=1    ; with fixed_hz: blend the output pose between the last two steps
  *   log_interval=5   ; seconds between stats lines, 0 = off
@@ -221,7 +221,7 @@ static void FIX_LoadConfig(void)
     fix_config.max_dt = FIX_ReadIniFloat("max_dt", 0.05f);
     fix_config.time_scale = FIX_ReadIniFloat("time_scale", 1.0f);
     fix_config.param_fps = FIX_ReadIniFloat("param_fps", 0.0f);
-    fix_config.fixed_hz = FIX_ReadIniFloat("fixed_hz", 0.0f);
+    fix_config.fixed_hz = FIX_ReadIniFloat("fixed_hz", 30.0f);
     fix_config.max_steps = GetPrivateProfileIntA("cloth", "max_steps", 4, fix_host->ini_path);
     fix_config.interpolate = GetPrivateProfileIntA("cloth", "interpolate", 1, fix_host->ini_path) != 0;
     if (fix_config.max_steps < 1) {

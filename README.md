@@ -1,6 +1,6 @@
 # FF16 cloth frame-rate fix
 
-Fixes Final Fantasy XVI (Steam, 1.03) cloth (Bonamik secondary motion) running too fast above 60 fps.
+Fixes Final Fantasy XVI (Steam, 1.03) cloth (Bonamik secondary motion) running faster and stiffer the higher the frame rate.
 
 ## The bug
 
@@ -16,28 +16,22 @@ Above 60 fps the bucket is stuck at 60, so every frame advances 1/60 s of cloth 
 
 Full notes: Questlog `ff16-cloth-fix#bonamik-re-notes`.
 
+## Why fixing the timestep alone is not enough
+
+Correcting that timestep makes the cloth advance by real time (measured: 1.5 s of cloth step per real second at ~235 fps, versus 5.8 s unfixed). In game it still looked stiff and settled too fast at ~200 fps, and even capped at 60 fps. Two more things depend on the update rate:
+
+- The solver does a fixed amount of constraint work per update, so more updates per second means stiffer cloth. The cloth appears tuned for 30 updates per second (the solver's authored rate, `+0x2b0c`, defaults to 30).
+- Each character also carries tuning sets per frame rate (for example 15, 60 and 240 fps). They are blended from a measured fps that only updates after 10 identical readings, which rarely happens with vsync off.
+
 ## The fix
 
-Before the estimator runs, `ff16fix_logic.dll` does two things:
+`ff16fix_logic.dll` hooks two Bonamik functions:
 
-- It sets the reference timestep to the smoothed *real* frame time, using the game's own smoothing factor and clamped to `[min_dt, max_dt]`.
-- It resets the bucket stability counter, so the game's ramp never pulls the timestep back to its bucket.
+- **Solver entry `0x1408b6e24`:** the cloth is simulated in fixed 1/30 s steps (`fixed_hz=30`). Real frame time accumulates per solver. On frames with no step due, the solver is called with dt = 0, which only re-outputs its pose.
+- **Interpolation (`interpolate=1`):** after each step the output pose of every particle (`+0x200` rotation, `+0x210` position, in model space) is captured. Every frame, particles whose output stayed frozen since the last step are blended between the last two steps. Particles whose output changes between steps are animation-driven and left alone. This renders smoothly at full frame rate with one step (33 ms) of latency.
+- **Timestep estimator `0x1408b6674`:** the reference timestep is fed the real (here: fixed) step instead of the 20/30/40/50/60 fps bucket.
 
-Measured on one solver over each wall-clock second at about 235 fps. The step is the cloth time the integrator advances; 1.5 is the authored 30/20 ratio.
-
-| | calls/s | input dt per second | cloth step per second |
-|---|---|---|---|
-| game (`enabled=0`) | 233 | 1.00 s | 5.8 s (3.9x too fast) |
-| fixed (`enabled=1`) | 235 | 1.00 s | 1.5 s (correct) |
-
-This verifies the timestep only. **In game at ~200 fps the cloth still looks fast with this fix on**, so there is a second fps input.
-
-### Second fps input (in progress)
-
-Each character carries cloth tuning sets authored per frame rate (for example 15, 60 and 240 fps). The game blends them from a measured fps that only updates after 10 identical readings, which rarely happens with vsync off. Two debug settings in the ini help narrow this down:
-
-- `time_scale`: multiplies the cloth timestep. Use 0.25 to prove the hook drives what you see.
-- `param_fps`: forces the blend for that fps. 60 is the set tuned against a correct step.
+Confirmed in game at ~200 fps: the cloth swings and settles as it should and is as smooth as the rest of the scene. `enabled=0` gives vanilla behaviour for comparison. `fixed_hz=0` gives the timestep-only fix.
 
 ## Build
 
@@ -57,7 +51,7 @@ build\bin\ff16fix_inject.exe          # load
 build\bin\ff16fix_inject.exe --eject  # unload and restore the game code
 ```
 
-Settings live in `build/bin/ff16fix.ini`. `enabled=0` only observes and logs. The log is `build/bin/ff16fix.log`.
+Settings live in `build/bin/ff16fix.ini` (defaults in the repo's `ff16fix.ini`). `enabled=0` gives vanilla behaviour. The log is `build/bin/ff16fix.log`.
 
 ## Hot reload
 
@@ -71,7 +65,7 @@ The host itself is locked while injected: to change `host.c`, eject, rebuild, th
 
 - `src/ff16fix.h`: host/logic interface
 - `src/host/host.c`: patching, detours, hot reload
-- `src/logic/logic.c`: the cloth timestep fix
+- `src/logic/logic.c`: the cloth fix (fixed-rate stepping, interpolation, timestep)
 - `src/injector/injector.c`: load/eject
 - `tools-src/`: read-only research tools: a sampling profiler (`sampler`), and a scanner for live Bonamik solver objects (`bnmscan`)
 - `scripts/`: radare2 helpers (`r2c.sh` raw binary, `r2p.sh` saved full-analysis project), and `peread.py` for reading constants from the exe
