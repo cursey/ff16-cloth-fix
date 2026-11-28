@@ -11,10 +11,10 @@ public class Utilities
     /// <exception cref="Exception">Timeout expired.</exception>
     public static T TryGetValue<T>(Func<T> getValue, int timeout, int sleepTime, CancellationToken token = default) where T : new()
     {
-        Stopwatch watch = new Stopwatch();
+        Stopwatch watch = new();
         watch.Start();
         bool valueSet = false;
-        T value = new T();
+        T value = new();
 
         while (watch.ElapsedMilliseconds < timeout)
         {

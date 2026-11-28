@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace FF16ClothFix;
 
 /// <summary>
-/// Counters for the periodic stats line, the only way to check the fix without seeing the game.
+/// Counters for the periodic stats line, for checking the fix from the log.
 /// Hooks add their totals once per call, so threads contend once per solver update, not per particle.
 /// </summary>
 public sealed class ClothStatistics

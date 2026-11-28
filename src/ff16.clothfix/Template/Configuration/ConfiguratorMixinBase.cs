@@ -1,5 +1,5 @@
-using Reloaded.Mod.Interfaces;
 using FF16ClothFix.Configuration;
+using Reloaded.Mod.Interfaces;
 
 namespace FF16ClothFix.Template.Configuration;
 
@@ -16,10 +16,10 @@ public class ConfiguratorMixinBase
     public virtual IUpdatableConfigurable[] MakeConfigurations(string configFolder)
     {
         // You can add any Configurable here.
-        return new IUpdatableConfigurable[]
-        {
+        return
+        [
             Configurable<Config>.FromFile(Path.Combine(configFolder, "Config.json"), "Default Config")
-        };
+        ];
     }
 
     /// <summary>

@@ -23,8 +23,7 @@ public sealed class Mod : ModBase
         _clothFix = new ClothFix(ClothSettings.From(context.Configuration), Log);
 
         var hooks = context.Hooks ?? throw new InvalidOperationException("Reloaded.SharedLib.Hooks is not loaded.");
-        IStartupScanner? scanner = null;
-        if (context.ModLoader.GetController<IStartupScanner>()?.TryGetTarget(out scanner) != true || scanner is null)
+        if (context.ModLoader.GetController<IStartupScanner>()?.TryGetTarget(out IStartupScanner? scanner) != true || scanner is null)
             throw new InvalidOperationException("Reloaded.Memory.SigScan.ReloadedII is not loaded.");
 
         var gameBase = Process.GetCurrentProcess().MainModule!.BaseAddress;

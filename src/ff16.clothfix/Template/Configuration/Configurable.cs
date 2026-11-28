@@ -1,7 +1,7 @@
-using Reloaded.Mod.Interfaces;
 using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Reloaded.Mod.Interfaces;
 
 namespace FF16ClothFix.Template.Configuration;
 
@@ -81,7 +81,7 @@ public class Configurable<TParentType> : IUpdatableConfigurable where TParentTyp
     /// Safety lock for when changed event gets raised twice on file save.
     /// </summary>
     [Browsable(false)]
-    private static object _readLock = new object();
+    private static readonly Lock _readLock = new();
 
     /// <summary>
     /// Loads a specified configuration from the hard disk, or creates a default if it does not exist.

@@ -1,6 +1,6 @@
+using FF16ClothFix.Configuration;
 using Reloaded.Mod.Interfaces;
 using IReloadedHooks = Reloaded.Hooks.ReloadedII.Interfaces.IReloadedHooks;
-using FF16ClothFix.Configuration;
 
 namespace FF16ClothFix.Template;
 

@@ -46,7 +46,7 @@ public struct BonamikParticle
 
     [FieldOffset(0x210)] public Vector3 OutputPosition;
 
-    [FieldOffset(0x386)] private byte _hasOutput;
+    [FieldOffset(0x386)] private readonly byte _hasOutput;
 
     /// <summary>Set when the solver wrote a pose for the bone writer this call.</summary>
     public readonly bool HasOutput => _hasOutput != 0;

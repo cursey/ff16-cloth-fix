@@ -1,11 +1,11 @@
-using Reloaded.Mod.Interfaces;
 using FF16ClothFix.Configuration;
+using Reloaded.Mod.Interfaces;
 
 namespace FF16ClothFix.Template.Configuration;
 
 public class Configurator : IConfiguratorV3
 {
-    private static ConfiguratorMixin _configuratorMixin = new ConfiguratorMixin();
+    private static readonly ConfiguratorMixin _configuratorMixin = new();
 
     /// <summary>
     /// The folder where the modification files are stored.

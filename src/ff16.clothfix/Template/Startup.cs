@@ -3,11 +3,11 @@
  * to make it easier to upgrade to newer versions of the template.
 */
 
+using FF16ClothFix.Configuration;
+using FF16ClothFix.Template.Configuration;
 using Reloaded.Hooks.ReloadedII.Interfaces;
 using Reloaded.Mod.Interfaces;
 using Reloaded.Mod.Interfaces.Internal;
-using FF16ClothFix.Template.Configuration;
-using FF16ClothFix.Configuration;
 
 namespace FF16ClothFix.Template;
 
@@ -59,7 +59,7 @@ public class Startup : IMod
         // Need a different name, format or more configurations? Modify the `Configurator`.
         // If you do not want a config, remove Configuration folder and Config class.
         var configurator = new Configurator(_modLoader.GetModConfigDirectory(_modConfig.ModId));
-        configurator.SetContext(new() { Application = _modLoader.GetAppConfig() } );
+        configurator.SetContext(new() { Application = _modLoader.GetAppConfig() });
 
         _configuration = configurator.GetConfiguration<Config>(0);
         _configuration.ConfigurationUpdated += OnConfigurationUpdated;
