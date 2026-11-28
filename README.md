@@ -20,7 +20,7 @@ Right-click the mod in Reloaded-II and choose **Configure**. Saved settings appl
 | --- | --- | --- |
 | Enabled | on | Off restores the game's own cloth timing, for comparison. |
 | Simulation Rate (Hz) | 30 | Cloth step rate. 0 steps once per frame and only corrects the timestep. |
-| Interpolate | on | Blends the pose between steps. |
+| Interpolate | on | Blends the pose between steps, following the body every frame. |
 | Max Catch-Up Time (s) | 0.25 | Longer hitches, such as loads, are dropped instead of simulated. |
 
 The **Per-Frame Mode** and **Debug** settings are for testing. Every 5 s the mod logs cloth statistics to the Reloaded-II console.
