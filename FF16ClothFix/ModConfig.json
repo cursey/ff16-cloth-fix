@@ -2,7 +2,7 @@
   "ModId": "ff16.clothfix",
   "ModName": "FF16 Cloth Fix",
   "ModAuthor": "cursey",
-  "ModVersion": "1.0.0",
+  "ModVersion": "1.1.0",
   "ModDescription": "Makes character cloth (Bonamik) move the same at any frame rate: simulates it in fixed 1/30 s steps and interpolates between them. Right click and 'Configure' for options.",
   "ModDll": "ff16.clothfix.dll",
   "ModIcon": "Preview.png",
