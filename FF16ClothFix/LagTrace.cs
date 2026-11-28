@@ -11,15 +11,18 @@ namespace FF16ClothFix;
 /// <remarks>
 /// Before each solver call the game writes every bound bone's animated pose into the particle
 /// output. A particle whose output after the call still equals it is animated; for the others the
-/// distance between the two is how far the cloth hangs off its animation, in model space. Lag
-/// behind a moving body adds to it, and vanilla, which simulates every frame, has none.
+/// distance between the two is how far the cloth hangs off its animation, in model space.
+/// The lag itself is how far each simulated bone's animated pose moved between the moment the
+/// rendered cloth pose stands for (a blend of the last two steps' inputs) and now. Vanilla, which
+/// simulates every call, has none.
 /// </remarks>
 public sealed unsafe class LagTrace(Action<string> log)
 {
-    /// <summary>Solvers reported per window: the ones with the most particles among those updated about every frame.</summary>
-    private const int ReportedSolvers = 3;
+    /// <summary>Solvers reported per window: the ones with the most particles among those updated regularly.</summary>
+    private const int ReportedSolvers = 4;
 
-    private const float MinReportedCallRate = 40f;
+    /// <summary>Cutscene characters can be updated as rarely as about 20 times a second.</summary>
+    private const float MinReportedCallRate = 10f;
 
     private readonly ConcurrentDictionary<nint, SolverLag> _solvers = new();
 
@@ -71,7 +74,11 @@ public sealed unsafe class LagTrace(Action<string> log)
         private readonly Histogram _rendered = new();
         private readonly Histogram _solved = new();
         private readonly Histogram _bodySpeed = new();
+        private readonly Histogram _lag = new();
         private Vector3[] _animated = [];
+        private Vector3[] _animatedAtStep = [];
+        private Vector3[] _animatedAtPreviousStep = [];
+        private int _stepsCaptured;
         private Vector3[] _previousAnimated = [];
         private Vector3[] _solverOutput = [];
         private Quaternion[] _rootRotationAtStep = [];
@@ -79,6 +86,8 @@ public sealed unsafe class LagTrace(Action<string> log)
         private long _windowStart = Environment.TickCount64;
         private int _calls;
         private int _steps;
+        private int _idleCalls;
+        private int _multiStepCalls;
         private int _particles;
         private int _simulated;
         private int _carried;
@@ -100,6 +109,9 @@ public sealed unsafe class LagTrace(Action<string> log)
                     _animated = new Vector3[particles.Length];
                     _previousAnimated = new Vector3[particles.Length];
                     _solverOutput = new Vector3[particles.Length];
+                    _animatedAtStep = new Vector3[particles.Length];
+                    _animatedAtPreviousStep = new Vector3[particles.Length];
+                    _stepsCaptured = 0;
                     _rootRotationAtStep = new Quaternion[particles.Length];
                     _previousAnimated.AsSpan().Fill(new Vector3(float.NaN));
                 }
@@ -136,7 +148,19 @@ public sealed unsafe class LagTrace(Action<string> log)
                 LastCallTicks = Environment.TickCount64;
                 _calls++;
                 _steps += update.Steps;
+                _idleCalls += update.Steps == 0 ? 1 : 0;
+                _multiStepCalls += update.Steps > 1 ? 1 : 0;
                 _particles = particles.Length;
+
+                if (update.Steps > 0)
+                {
+                    (_animatedAtPreviousStep, _animatedAtStep) = (_animatedAtStep, _animatedAtPreviousStep);
+                    _animated.AsSpan().CopyTo(_animatedAtStep);
+                    _stepsCaptured = Math.Min(_stepsCaptured + 1, 2);
+                }
+
+                // The time the rendered pose stands for: blended between the last two steps, or the last step.
+                var blended = update.FixedRate && update.Blended > 0;
 
                 var simulated = 0;
                 var carried = 0;
@@ -159,6 +183,14 @@ public sealed unsafe class LagTrace(Action<string> log)
                     simulated++;
                     _rendered.Add(rendered);
                     _solved.Add(_hasSolverOutput ? Vector3.Distance(_solverOutput[i], animated) : rendered);
+
+                    if (_stepsCaptured == 2)
+                    {
+                        var shownAnimation = blended
+                            ? Vector3.Lerp(_animatedAtPreviousStep[i], _animatedAtStep[i], update.Blend)
+                            : _animatedAtStep[i];
+                        _lag.Add(Vector3.Distance(shownAnimation, animated));
+                    }
 
                     if (particle.Kind == 0)
                     {
@@ -214,13 +246,14 @@ public sealed unsafe class LagTrace(Action<string> log)
                 var report = new LagReport(
                     _particles, _simulated, _carried,
                     _calls / seconds, _steps / seconds,
-                    _rendered.Summary(), _solved.Summary(), _bodySpeed.Summary(),
+                    _calls > 0 ? (float)_idleCalls / _calls : 0f, _calls > 0 ? (float)_multiStepCalls / _calls : 0f,
+                    _lag.Summary(), _rendered.Summary(), _solved.Summary(), _bodySpeed.Summary(),
                     _carryWeightCount > 0 ? _carryWeightSum / _carryWeightCount : 0f, _carryWeightMax,
                     _rootTurnSamples > 0 ? (float)(_rootTurnSeen / _rootTurnSamples) : 0f,
                     _rootTurnSamples > 0 ? (float)(_rootTurnActual / _rootTurnSamples) : 0f);
 
                 _windowStart = now;
-                _calls = _steps = 0;
+                _calls = _steps = _idleCalls = _multiStepCalls = 0;
                 _carryWeightSum = _carryWeightMax = 0f;
                 _carryWeightCount = 0;
                 _rootTurnSeen = _rootTurnActual = 0;
@@ -228,6 +261,7 @@ public sealed unsafe class LagTrace(Action<string> log)
                 _rendered.Clear();
                 _solved.Clear();
                 _bodySpeed.Clear();
+                _lag.Clear();
                 return report;
             }
         }
@@ -249,14 +283,15 @@ public sealed unsafe class LagTrace(Action<string> log)
     /// <summary>One solver's measurements over a report window.</summary>
     private readonly record struct LagReport(
         int Particles, int Simulated, int Carried,
-        float CallRate, float StepRate,
-        Histogram.Percentiles Rendered, Histogram.Percentiles Solved, Histogram.Percentiles BodySpeed,
+        float CallRate, float StepRate, float IdleCallShare, float MultiStepCallShare,
+        Histogram.Percentiles Lag, Histogram.Percentiles Rendered, Histogram.Percentiles Solved, Histogram.Percentiles BodySpeed,
         float CarryWeightMean, float CarryWeightMax,
         float RootTurnSeen, float RootTurnActual)
     {
         public override string ToString() =>
-            $"{Particles} particles ({Simulated} simulated, {Carried} carried), {CallRate:F0} calls/s, {StepRate:F0} steps/s; " +
-            $"off animation rendered {Rendered.InMillimetres()}, solver output {Solved.InMillimetres()}; " +
+            $"{Particles} particles ({Simulated} simulated, {Carried} carried), {CallRate:F0} calls/s, {StepRate:F0} steps/s " +
+            $"({IdleCallShare:P0} of calls without a step, {MultiStepCallShare:P0} with several); " +
+            $"body moved since the shown pose {Lag.InMillimetres()}; off animation rendered {Rendered.InMillimetres()}, solver output {Solved.InMillimetres()}; " +
             $"body speed {BodySpeed.P50:F2}/{BodySpeed.P95:F2}/{BodySpeed.Max:F2} m/s; " +
             $"carry weight mean {CarryWeightMean:F2} max {CarryWeightMax:F2}; " +
             $"root turn per step: carry sees {RootTurnSeen:F2} deg of {RootTurnActual:F2} deg";
