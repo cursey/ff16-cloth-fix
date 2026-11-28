@@ -21,12 +21,14 @@
  *   param_fps=0      ; 0 = game blends its per-fps parameter sets; N = force the N fps blend
  *   fixed_hz=0       ; 0 = simulate every frame; N = simulate in fixed 1/N steps
  *   max_steps=4      ; most fixed steps per frame
+ *   interpolate=1    ; with fixed_hz: blend the output pose between the last two steps
  *   log_interval=5   ; seconds between stats lines, 0 = off
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 
 #include "../ff16fix.h"
@@ -57,6 +59,7 @@ typedef struct FIX_ClothConfig
     float param_fps;  /* 0 = game picks the per-fps parameter blend; else force this fps */
     float fixed_hz;   /* 0 = simulate every frame; else simulate at this fixed rate */
     int max_steps;    /* cap on fixed steps per frame (spiral-of-death guard) */
+    bool interpolate; /* blend the output pose between the last two fixed steps */
     int log_interval;
 } FIX_ClothConfig;
 
@@ -80,10 +83,22 @@ static FIX_BnmSolveFunc fix_original_solve;
    solver pointer; each solver is only ever updated by one thread at a time. */
 #define FIX_ACCUM_SLOTS 4096
 
+/* Output pose of one particle, as read by the bone writer 0x1408c9780. */
+typedef struct FIX_ParticlePose
+{
+    float rot[4]; /* +0x200 quaternion */
+    float pos[4]; /* +0x210 model-space position */
+} FIX_ParticlePose;
+
 typedef struct FIX_Accum
 {
     uint8_t *volatile solver;
     float time;
+    uint32_t pose_count;    /* particles captured; 0 = no snapshot yet */
+    uint32_t pose_captures; /* 1 = only cur valid, 2 = prev and cur valid */
+    FIX_ParticlePose *buffer;
+    FIX_ParticlePose *prev;
+    FIX_ParticlePose *cur;
 } FIX_Accum;
 
 static FIX_Accum fix_accum[FIX_ACCUM_SLOTS];
@@ -101,6 +116,8 @@ static FIX_Accum *FIX_GetAccum(uint8_t *solver)
         if (cur == NULL) {
             if (InterlockedCompareExchangePointer((PVOID volatile *)&fix_accum[i].solver, solver, NULL) == NULL) {
                 fix_accum[i].time = 0.0f;
+                fix_accum[i].pose_count = 0;
+                fix_accum[i].pose_captures = 0;
                 return &fix_accum[i];
             }
             if (fix_accum[i].solver == solver) {
@@ -187,6 +204,7 @@ static void FIX_LoadConfig(void)
     fix_config.param_fps = FIX_ReadIniFloat("param_fps", 0.0f);
     fix_config.fixed_hz = FIX_ReadIniFloat("fixed_hz", 0.0f);
     fix_config.max_steps = GetPrivateProfileIntA("cloth", "max_steps", 4, fix_host->ini_path);
+    fix_config.interpolate = GetPrivateProfileIntA("cloth", "interpolate", 1, fix_host->ini_path) != 0;
     if (fix_config.max_steps < 1) {
         fix_config.max_steps = 1;
     }
@@ -279,8 +297,98 @@ static void FIX_BnmUpdateTimestep(uint8_t *solver, float *dt, float *step_out, f
     FIX_MaybeLog();
 }
 
+/* Particle records (stride 0x3a0) at [solver+0x2b38], count [solver+0x2b40]. */
+#define BNM_OFS_PARTICLES 0x2b38
+#define BNM_OFS_PARTICLE_COUNT 0x2b40
+#define BNM_PARTICLE_STRIDE 0x3a0
+#define BNM_PART_OUT_ROT 0x200
+#define BNM_PART_OUT_POS 0x210
+#define BNM_PART_KINEMATIC 0x382 /* 0 = driven by animation (pre-step 0x1408c93f8 writes its pose) */
+#define BNM_PART_OUTPUT 0x386    /* 1 = solver wrote a simulated pose for the bone writer this call */
+
+static bool FIX_EnsurePoseBuffers(FIX_Accum *acc, uint32_t count)
+{
+    if (acc->pose_count == count && acc->buffer) {
+        return true;
+    }
+    if (acc->buffer) {
+        HeapFree(GetProcessHeap(), 0, acc->buffer);
+    }
+    acc->buffer = (FIX_ParticlePose *)HeapAlloc(GetProcessHeap(), 0, sizeof(FIX_ParticlePose) * 2 * count);
+    acc->prev = acc->buffer;
+    acc->cur = acc->buffer ? acc->buffer + count : NULL;
+    acc->pose_count = acc->buffer ? count : 0;
+    acc->pose_captures = 0;
+    return acc->buffer != NULL;
+}
+
+static void FIX_CapturePose(FIX_Accum *acc, uint8_t *solver)
+{
+    uint8_t *parts = *(uint8_t **)(solver + BNM_OFS_PARTICLES);
+    uint32_t count = *(uint32_t *)(solver + BNM_OFS_PARTICLE_COUNT);
+    FIX_ParticlePose *swap;
+    uint32_t i;
+
+    if (!parts || count == 0 || count > 65536 || !FIX_EnsurePoseBuffers(acc, count)) {
+        return;
+    }
+    swap = acc->prev;
+    acc->prev = acc->cur;
+    acc->cur = swap;
+    for (i = 0; i < count; ++i) {
+        const uint8_t *p = parts + (size_t)i * BNM_PARTICLE_STRIDE;
+        memcpy(acc->cur[i].rot, p + BNM_PART_OUT_ROT, sizeof(float) * 4);
+        memcpy(acc->cur[i].pos, p + BNM_PART_OUT_POS, sizeof(float) * 4);
+    }
+    if (acc->pose_captures < 2) {
+        acc->pose_captures++;
+    }
+}
+
+/* Overwrite the simulated particles' output with prev..cur blended by alpha. */
+static void FIX_ApplyInterpolatedPose(FIX_Accum *acc, uint8_t *solver, float alpha)
+{
+    uint8_t *parts = *(uint8_t **)(solver + BNM_OFS_PARTICLES);
+    uint32_t count = *(uint32_t *)(solver + BNM_OFS_PARTICLE_COUNT);
+    uint32_t i;
+
+    if (!parts || acc->pose_captures < 2 || count != acc->pose_count) {
+        return;
+    }
+    for (i = 0; i < count; ++i) {
+        uint8_t *p = parts + (size_t)i * BNM_PARTICLE_STRIDE;
+        const FIX_ParticlePose *a = &acc->prev[i];
+        const FIX_ParticlePose *b = &acc->cur[i];
+        float *rot = (float *)(p + BNM_PART_OUT_ROT);
+        float *pos = (float *)(p + BNM_PART_OUT_POS);
+        float sign, len, q[4];
+        int k;
+
+        if (!p[BNM_PART_OUTPUT] || !p[BNM_PART_KINEMATIC]) {
+            continue; /* not simulated this frame, or animation-driven */
+        }
+        for (k = 0; k < 3; ++k) {
+            pos[k] = a->pos[k] + (b->pos[k] - a->pos[k]) * alpha;
+        }
+        /* nlerp along the short arc */
+        sign = (a->rot[0] * b->rot[0] + a->rot[1] * b->rot[1] + a->rot[2] * b->rot[2] + a->rot[3] * b->rot[3]) < 0.0f
+                   ? -1.0f
+                   : 1.0f;
+        for (k = 0; k < 4; ++k) {
+            q[k] = a->rot[k] + (sign * b->rot[k] - a->rot[k]) * alpha;
+        }
+        len = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+        if (len > 1e-6f) {
+            for (k = 0; k < 4; ++k) {
+                rot[k] = q[k] / len;
+            }
+        }
+    }
+}
+
 /* Solver entry: with fixed_hz set, simulate in whole fixed steps and pass dt = 0
-   on frames between steps (the solver then only re-outputs its current pose). */
+   on frames between steps (the solver then only re-outputs its current pose).
+   With interpolate on, the output pose is blended between the last two steps. */
 static void FIX_BnmSolve(uint8_t *solver, float dt, uint8_t flag)
 {
     FIX_Accum *acc;
@@ -303,11 +411,28 @@ static void FIX_BnmSolve(uint8_t *solver, float dt, uint8_t flag)
     }
     if (n == 0) {
         fix_original_solve(solver, 0.0f, flag);
-        return;
+    } else {
+        for (i = 0; i < n; ++i) {
+            fix_original_solve(solver, step, flag);
+            if (fix_config.interpolate) {
+                FIX_CapturePose(acc, solver);
+            }
+        }
     }
-    for (i = 0; i < n; ++i) {
-        fix_original_solve(solver, step, flag);
+    if (fix_config.interpolate) {
+        FIX_ApplyInterpolatedPose(acc, solver, FIX_Clamp(acc->time / step, 0.0f, 1.0f));
     }
+}
+
+static void FIX_FreeAccum(void)
+{
+    int i;
+    for (i = 0; i < FIX_ACCUM_SLOTS; ++i) {
+        if (fix_accum[i].buffer) {
+            HeapFree(GetProcessHeap(), 0, fix_accum[i].buffer);
+        }
+    }
+    memset(fix_accum, 0, sizeof(fix_accum));
 }
 
 static bool FIX_Load(const FIX_HostAPI *host)
@@ -321,7 +446,7 @@ static bool FIX_Load(const FIX_HostAPI *host)
     if (!fix_original_solve) {
         return false;
     }
-    memset(fix_accum, 0, sizeof(fix_accum));
+    FIX_FreeAccum();
     fix_apply_param_rate = (BNM_ApplyParamRateFunc)(host->image_base + (BNM_VA_APPLY_PARAM_RATE - 0x140000000ull));
     FIX_LoadConfig();
     memset(&fix_stats, 0, sizeof(fix_stats));
@@ -339,6 +464,7 @@ static void FIX_Unload(void)
     if (fix_host) {
         fix_host->Log("cloth: logic unloaded");
     }
+    FIX_FreeAccum();
     fix_host = NULL;
     fix_original = NULL;
 }
