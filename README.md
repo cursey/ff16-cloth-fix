@@ -1,6 +1,6 @@
 # FF16 cloth frame-rate fix
 
-Fixes Final Fantasy XVI (Steam, 1.03) cloth, hair and other secondary motion running too fast above 60 fps.
+Fixes Final Fantasy XVI (Steam, 1.03) cloth (Bonamik secondary motion) running too fast above 60 fps.
 
 ## The bug
 
@@ -23,7 +23,14 @@ Before the estimator runs, `ff16fix_logic.dll` does two things:
 - It sets the reference timestep to the smoothed *real* frame time, using the game's own smoothing factor and clamped to `[min_dt, max_dt]`.
 - It resets the bucket stability counter, so the game's ramp never pulls the timestep back to its bucket.
 
-Measured at about 240 fps with the fix: the reference dt is 0.0042 s, tracking the real 0.0041 s.
+Measured on one solver over each wall-clock second at about 235 fps. The step is the cloth time the integrator advances; 1.5 is the authored 30/20 ratio.
+
+| | calls/s | input dt per second | cloth step per second |
+|---|---|---|---|
+| game (`enabled=0`) | 233 | 1.00 s | 5.8 s (3.9x too fast) |
+| fixed (`enabled=1`) | 235 | 1.00 s | 1.5 s (correct) |
+
+This verifies the timestep only. Whether the cloth *looks* right (stiffness at 4x smaller steps than any shipped setting) still needs an in-game check.
 
 ## Build
 
@@ -32,7 +39,7 @@ cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=RelWith
 cmake --build build
 ```
 
-Everything goes to `build/bin`. MSVC also works (`-G "Visual Studio 17 2022"`).
+Everything goes to `build/bin`. Tested with clang + Ninja; MSVC is untested.
 
 ## Use
 

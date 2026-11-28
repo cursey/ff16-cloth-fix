@@ -279,7 +279,20 @@ static void Host_ReloadLogic(void)
     /* Load a copy so the build can overwrite the original while we run. */
     snprintf(host_loaded_copy, sizeof(host_loaded_copy), "%s\\ff16fix_logic.loaded.%u.%lu.dll", host_dir,
              ++generation, GetCurrentProcessId());
-    if (!CopyFileA(host_logic_path, host_loaded_copy, FALSE)) {
+    {
+        int tries;
+        BOOL copied = FALSE;
+        for (tries = 0; tries < 20 && !copied; ++tries) { /* the linker may still hold the file */
+            copied = CopyFileA(host_logic_path, host_loaded_copy, FALSE);
+            if (!copied) {
+                Sleep(100);
+            }
+        }
+        if (!copied) {
+            SetLastError(GetLastError());
+        }
+    }
+    if (GetFileAttributesA(host_loaded_copy) == INVALID_FILE_ATTRIBUTES) {
         Host_Log("logic: cannot copy %s (%lu)", host_logic_path, GetLastError());
         ReleaseSRWLockExclusive(&host_module_lock);
         return;

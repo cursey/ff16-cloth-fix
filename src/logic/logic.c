@@ -16,7 +16,7 @@
  *   [cloth]
  *   enabled=1        ; 0 = observe only
  *   min_dt=0.002     ; smallest frame time used (500 fps)
- *   max_dt=0.1       ; largest frame time used (10 fps), same as the game
+ *   max_dt=0.05      ; largest frame time used (20 fps), the game's largest bucket
  *   log_interval=5   ; seconds between stats lines, 0 = off
  */
 #define WIN32_LEAN_AND_MEAN
@@ -59,6 +59,57 @@ static FIX_ClothConfig fix_config;
 static FIX_ClothStats fix_stats;
 static volatile LONG64 fix_next_log_ms;
 
+/* Wall-clock check on one solver: over each real second, how many calls, how
+   much input dt and how much cloth step time accumulate. Unfixed at 240 fps the
+   step sum is ~4x the dt sum times 1.5; fixed it should be ~1.5x. */
+typedef struct FIX_TrackWindow
+{
+    uint8_t *volatile solver;
+    volatile LONG64 last_seen_ms;
+    LONG64 window_start_ms;
+    long calls;
+    double sum_dt;
+    double sum_step;
+} FIX_TrackWindow;
+
+static FIX_TrackWindow fix_track;
+
+static void FIX_Track(uint8_t *solver, float dt, float step)
+{
+    LONG64 now = (LONG64)GetTickCount64();
+    uint8_t *cur = fix_track.solver;
+
+    if (cur != solver) {
+        /* adopt this solver if none is tracked, or the tracked one went quiet (destroyed/culled) */
+        if ((cur == NULL || now - fix_track.last_seen_ms > 2000) &&
+            InterlockedCompareExchangePointer((PVOID volatile *)&fix_track.solver, solver, cur) == cur) {
+            fix_track.window_start_ms = now;
+            fix_track.calls = 0;
+            fix_track.sum_dt = 0.0;
+            fix_track.sum_step = 0.0;
+            fix_track.last_seen_ms = now;
+        }
+        return;
+    }
+    fix_track.last_seen_ms = now;
+    fix_track.calls++;
+    fix_track.sum_dt += dt;
+    fix_track.sum_step += step;
+    if (now - fix_track.window_start_ms >= 1000) {
+        double secs = (now - fix_track.window_start_ms) / 1000.0;
+        if (fix_config.log_interval > 0) {
+            fix_host->Log("cloth: track %p %s wall=%.3fs calls/s=%.1f sum(dt)/s=%.3f sum(step)/s=%.3f step/dt=%.3f",
+                          (void *)solver, fix_config.enabled ? "fix" : "observe", secs, fix_track.calls / secs,
+                          fix_track.sum_dt / secs, fix_track.sum_step / secs,
+                          fix_track.sum_dt > 0 ? fix_track.sum_step / fix_track.sum_dt : 0.0);
+        }
+        fix_track.window_start_ms = now;
+        fix_track.calls = 0;
+        fix_track.sum_dt = 0.0;
+        fix_track.sum_step = 0.0;
+    }
+}
+
 static float FIX_ReadIniFloat(const char *key, float def)
 {
     char buf[64];
@@ -72,7 +123,7 @@ static void FIX_LoadConfig(void)
 {
     fix_config.enabled = GetPrivateProfileIntA("cloth", "enabled", 1, fix_host->ini_path) != 0;
     fix_config.min_dt = FIX_ReadIniFloat("min_dt", 0.002f);
-    fix_config.max_dt = FIX_ReadIniFloat("max_dt", 0.1f);
+    fix_config.max_dt = FIX_ReadIniFloat("max_dt", 0.05f);
     fix_config.log_interval = GetPrivateProfileIntA("cloth", "log_interval", 5, fix_host->ini_path);
     if (fix_config.min_dt <= 0.0f) {
         fix_config.min_dt = 0.002f;
@@ -142,6 +193,7 @@ static void FIX_BnmUpdateTimestep(uint8_t *solver, float *dt, float *step_out, f
     fix_stats.last_step = *step_out;
     fix_stats.last_norm = *frame_norm_out;
     InterlockedIncrement(&fix_stats.calls);
+    FIX_Track(solver, raw, *step_out);
     FIX_MaybeLog();
 }
 
@@ -154,6 +206,7 @@ static bool FIX_Load(const FIX_HostAPI *host)
     }
     FIX_LoadConfig();
     memset(&fix_stats, 0, sizeof(fix_stats));
+    memset(&fix_track, 0, sizeof(fix_track));
     fix_next_log_ms = 0;
     host->Log("cloth: logic loaded, enabled=%d min_dt=%g max_dt=%g log_interval=%d", fix_config.enabled,
               fix_config.min_dt, fix_config.max_dt, fix_config.log_interval);
