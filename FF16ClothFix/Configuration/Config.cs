@@ -61,6 +61,12 @@ public class Config : Configurable<Config>
     [Description("Seconds between cloth statistics lines in the Reloaded log. 0 turns them off.")]
     [DefaultValue(5)]
     public int StatsLogInterval { get; set; } = 5;
+
+    [Category("Debug")]
+    [DisplayName("Trace Resets")]
+    [Description("Logs cloth resets, teleports and large pose jumps, call by call, with the fix on or off.")]
+    [DefaultValue(false)]
+    public bool TraceResets { get; set; } = false;
 }
 
 /// <summary>

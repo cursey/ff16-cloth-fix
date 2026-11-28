@@ -27,6 +27,7 @@ public sealed unsafe class ClothFix : IDisposable
 
     private readonly ConcurrentDictionary<nint, SolverState> _solvers = new();
     private readonly ClothStatistics _statistics = new();
+    private readonly ResetTrace _resetTrace;
     private readonly Action<string> _log;
     private readonly Timer _housekeeping;
 
@@ -39,6 +40,7 @@ public sealed unsafe class ClothFix : IDisposable
     {
         _log = log;
         _settings = settings;
+        _resetTrace = new ResetTrace(log);
         _housekeeping = new Timer(_ => DoHousekeeping());
         ScheduleHousekeeping(settings);
     }
@@ -88,19 +90,33 @@ public sealed unsafe class ClothFix : IDisposable
 
     public void Dispose() => _housekeeping.Dispose();
 
-    /// <summary>
-    /// Solver entry: simulates whole fixed steps from the accumulated frame time. On frames with
-    /// no step due the solver gets dt = 0, which only re-outputs its pose.
-    /// </summary>
+    /// <summary>Solver entry, called once per cloth update.</summary>
     private void Solve(BonamikSolver* solver, float dt, byte flag)
     {
         var settings = Settings;
+        if (!settings.TraceResets)
+        {
+            Update(solver, dt, flag, settings);
+            return;
+        }
+
+        var start = _resetTrace.Begin(solver, dt);
+        var update = Update(solver, dt, flag, settings);
+        _resetTrace.End(solver, start, update);
+    }
+
+    /// <summary>
+    /// Simulates whole fixed steps from the accumulated frame time. On frames with no step due
+    /// the solver gets dt = 0, which only re-outputs its pose.
+    /// </summary>
+    private SolverUpdate Update(BonamikSolver* solver, float dt, byte flag, ClothSettings settings)
+    {
         var solve = _solveHook!.OriginalFunction;
 
         if (!settings.UsesFixedRate || !(dt > 1e-8f)) // also passes NaN through
         {
             solve(solver, dt, flag);
-            return;
+            return SolverUpdate.GameTiming(dt);
         }
 
         var state = _solvers.GetOrAdd((nint)solver, static _ => new SolverState());
@@ -126,11 +142,13 @@ public sealed unsafe class ClothFix : IDisposable
                 state.Poses.Capture(solver->Particles);
         }
 
+        var blend = Math.Clamp(state.Accumulator / step, 0f, 1f);
         var (blended, animated) = settings.Interpolate
-            ? state.Poses.Blend(solver->Particles, Math.Clamp(state.Accumulator / step, 0f, 1f), stepped: steps > 0)
+            ? state.Poses.Blend(solver->Particles, blend, stepped: steps > 0)
             : default;
 
         _statistics.AddUpdate(dt, droppedTime, steps, blended, animated);
+        return new SolverUpdate(true, steps, blend, blended, animated);
     }
 
     /// <summary>
@@ -189,6 +207,8 @@ public sealed unsafe class ClothFix : IDisposable
             if (state.LastUpdateTicks < staleBefore)
                 _solvers.TryRemove(solver, out _);
         }
+
+        _resetTrace.Prune(staleBefore);
 
         var report = _statistics.TakeReport(_solvers.Count);
         if (Settings.StatsLogInterval > 0)

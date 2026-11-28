@@ -15,7 +15,8 @@ public sealed record ClothSettings(
     float MaxFrameTime,
     float TimeScale,
     float ParameterSetFps,
-    int StatsLogInterval)
+    int StatsLogInterval,
+    bool TraceResets)
 {
     public bool UsesFixedRate => Enabled && SimulationRate > 0f;
 
@@ -35,6 +36,7 @@ public sealed record ClothSettings(
             MaxFrameTime: Math.Max(config.MaxFrameTime, minFrameTime),
             TimeScale: config.TimeScale > 0f ? config.TimeScale : 1f,
             ParameterSetFps: Math.Max(config.ParameterSetFps, 0f),
-            StatsLogInterval: Math.Max(config.StatsLogInterval, 0));
+            StatsLogInterval: Math.Max(config.StatsLogInterval, 0),
+            TraceResets: config.TraceResets);
     }
 }
