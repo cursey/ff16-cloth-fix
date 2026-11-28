@@ -25,6 +25,15 @@ public sealed unsafe class ClothFix : IDisposable
     /// <summary>A solver not updated for this long is assumed destroyed and its state dropped.</summary>
     private static readonly TimeSpan StaleSolverAge = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// Blending only pays off when the game updates a solver this much more often than it steps;
+    /// at about one update per step (30 fps cutscenes, characters updated at a reduced rate) it only adds lag.
+    /// </summary>
+    private const float MaxBlendedCallInterval = 0.8f;
+
+    /// <summary>Smoothing factor for each solver's average time between updates.</summary>
+    private const float CallIntervalSmoothing = 0.1f;
+
     private readonly ConcurrentDictionary<nint, SolverState> _solvers = new();
     private readonly ClothStatistics _statistics = new();
     private readonly ResetTrace _resetTrace;
@@ -134,12 +143,16 @@ public sealed unsafe class ClothFix : IDisposable
 
         var step = settings.FixedStep;
         state.Accumulator += dt;
+        state.CallInterval = state.CallInterval > 0f ? state.CallInterval + CallIntervalSmoothing * (dt - state.CallInterval) : dt;
+        var smooth = settings.Interpolate && state.CallInterval < step * MaxBlendedCallInterval;
 
         // Solvers the game updates only a few times a second still get all their time; only a hitch's backlog is dropped.
         var droppedTime = Math.Max(state.Accumulator - settings.MaxCatchUpTime, 0f);
         state.Accumulator -= droppedTime;
 
-        var steps = (int)(state.Accumulator / step);
+        // Updated about once per step, a solver takes the nearest whole number of steps, so jitter in the
+        // update time doesn't alternate between calls with no step and calls with two.
+        var steps = (int)(smooth ? state.Accumulator / step : MathF.Round(state.Accumulator / step));
         state.Accumulator -= steps * step;
 
         // The game requests resets on cutscene cuts and spawns, and only performs one on a call with a
@@ -174,8 +187,8 @@ public sealed unsafe class ClothFix : IDisposable
         if (settings.TraceLag)
             _lagTrace.RecordSolverOutput(solver);
 
-        var blend = Math.Clamp(state.Accumulator / step, 0f, 1f);
-        var (blended, animated) = settings.Interpolate
+        var blend = smooth ? Math.Clamp(state.Accumulator / step, 0f, 1f) : 1f;
+        var (blended, animated) = smooth
             ? state.Poses.Blend(solver->Particles, blend, stepped: steps > 0)
             : default;
 
