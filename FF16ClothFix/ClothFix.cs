@@ -28,6 +28,7 @@ public sealed unsafe class ClothFix : IDisposable
     private readonly ConcurrentDictionary<nint, SolverState> _solvers = new();
     private readonly ClothStatistics _statistics = new();
     private readonly ResetTrace _resetTrace;
+    private readonly LagTrace _lagTrace;
     private readonly Action<string> _log;
     private readonly Timer _housekeeping;
 
@@ -41,6 +42,7 @@ public sealed unsafe class ClothFix : IDisposable
         _log = log;
         _settings = settings;
         _resetTrace = new ResetTrace(log);
+        _lagTrace = new LagTrace(log);
         _housekeeping = new Timer(_ => DoHousekeeping());
         ScheduleHousekeeping(settings);
     }
@@ -53,6 +55,7 @@ public sealed unsafe class ClothFix : IDisposable
         {
             Volatile.Write(ref _settings, value);
             _solvers.Clear();
+            _lagTrace.Clear();
             ScheduleHousekeeping(value);
         }
     }
@@ -94,15 +97,22 @@ public sealed unsafe class ClothFix : IDisposable
     private void Solve(BonamikSolver* solver, float dt, byte flag)
     {
         var settings = Settings;
-        if (!settings.TraceResets)
+        if (!settings.TraceResets && !settings.TraceLag)
         {
             Update(solver, dt, flag, settings);
             return;
         }
 
         var start = _resetTrace.Begin(solver, dt);
+        if (settings.TraceLag)
+            _lagTrace.Begin(solver);
+
         var update = Update(solver, dt, flag, settings);
-        _resetTrace.End(solver, start, update);
+
+        if (settings.TraceResets)
+            _resetTrace.End(solver, start, update);
+        if (settings.TraceLag)
+            _lagTrace.End(solver, dt, update);
     }
 
     /// <summary>
@@ -152,6 +162,9 @@ public sealed unsafe class ClothFix : IDisposable
             if (settings.Interpolate)
                 state.Poses.Capture(solver->Particles);
         }
+
+        if (settings.TraceLag)
+            _lagTrace.RecordSolverOutput(solver);
 
         var blend = Math.Clamp(state.Accumulator / step, 0f, 1f);
         var (blended, animated) = settings.Interpolate
@@ -221,8 +234,12 @@ public sealed unsafe class ClothFix : IDisposable
 
         _resetTrace.Prune(staleBefore);
 
+        var settings = Settings;
         var report = _statistics.TakeReport(_solvers.Count);
-        if (Settings.StatsLogInterval > 0)
+        if (settings.StatsLogInterval > 0)
             _log(report);
+
+        if (settings.TraceLag)
+            _lagTrace.Report(settings.Mode, staleBefore);
     }
 }

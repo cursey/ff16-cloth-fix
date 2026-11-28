@@ -22,6 +22,12 @@ public unsafe struct BonamikSolver
     /// <summary>Exponential smoothing factor for the frame time. The game clamps it to [0.1, 1].</summary>
     [FieldOffset(0x8FC)] public float FrameTimeSmoothing;
 
+    /// <summary>Live tuning: per-group weight of the root-rotation carry (0x1408B7700), indexed by <see cref="BonamikParticle.CarryGroup"/>.</summary>
+    [FieldOffset(0xE80)] public fixed float CarryGroupWeights[64];
+
+    /// <summary>Live tuning: overall weight of the root-rotation carry.</summary>
+    [FieldOffset(0x1810)] public float CarryWeight;
+
     /// <summary>Frames the snapped fps bucket has been stable. After 10, the game ramps <see cref="ReferenceTimestep"/> toward the bucket.</summary>
     [FieldOffset(0x2AF4)] public uint BucketStableFrames;
 
@@ -38,6 +44,11 @@ public unsafe struct BonamikSolver
 
     [FieldOffset(0x2B40)] public uint ParticleCount;
 
+    /// <summary>Indices of the particles at the top of each simulated chain, the ones the root-rotation carry starts from.</summary>
+    [FieldOffset(0x3068)] public uint* RootIndexArray;
+
+    [FieldOffset(0x3070)] public uint RootCount;
+
     /// <summary>Number of per-fps tuning sets authored for this character.</summary>
     [FieldOffset(0x33C0)] public uint ParameterSetCount;
 
@@ -48,6 +59,8 @@ public unsafe struct BonamikSolver
     [FieldOffset(0x3408)] public uint ParameterStableFrames;
 
     public readonly Span<BonamikParticle> Particles => ParticleArray is null ? [] : new(ParticleArray, (int)ParticleCount);
+
+    public readonly ReadOnlySpan<uint> RootIndices => RootIndexArray is null ? [] : new(RootIndexArray, (int)RootCount);
 }
 
 /// <summary>
@@ -71,13 +84,31 @@ public readonly record struct BonamikResetFlags(byte ForceTeleport, byte Rebuild
             JustReset != 0 ? "J" : "", HardReset != 0 ? "H" : "");
 }
 
-/// <summary>One simulated bone. The solver writes its output pose in model space; the bone writer reads it from here.</summary>
+/// <summary>
+/// One simulated bone. Before each solver call the game writes the bone's animated pose into the
+/// output fields; the solver replaces it with its result, in model space, and the bone writer reads it from there.
+/// </summary>
 [StructLayout(LayoutKind.Explicit, Size = 0x3A0)]
 public struct BonamikParticle
 {
+    /// <summary>Animated rotation of the previous solver call. Every call, including dt = 0, shifts the input history (0x1408B8E94).</summary>
+    [FieldOffset(0x110)] public Quaternion PreviousInputRotation;
+
+    /// <summary>Animated rotation of the last solver call; within a call, of this one.</summary>
+    [FieldOffset(0x140)] public Quaternion InputRotation;
+
     [FieldOffset(0x200)] public Quaternion OutputRotation;
 
     [FieldOffset(0x210)] public Vector3 OutputPosition;
+
+    /// <summary>Per-particle factor of the root-rotation carry.</summary>
+    [FieldOffset(0x2B8)] public float CarryScale;
+
+    /// <summary>Index into <see cref="BonamikSolver.CarryGroupWeights"/>.</summary>
+    [FieldOffset(0x318)] public uint CarryGroup;
+
+    /// <summary>Zero for the particles the root-rotation carry moves.</summary>
+    [FieldOffset(0x382)] public byte Kind;
 
     [FieldOffset(0x386)] private readonly byte _hasOutput;
 

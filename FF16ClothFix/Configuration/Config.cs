@@ -67,6 +67,12 @@ public class Config : Configurable<Config>
     [Description("Logs cloth resets, teleports and large pose jumps, call by call, with the fix on or off.")]
     [DefaultValue(false)]
     public bool TraceResets { get; set; } = false;
+
+    [Category("Debug")]
+    [DisplayName("Trace Lag")]
+    [Description("Logs, with each stats line, how far the busiest solvers' cloth renders from its animation and how fast the body moves, with the fix on or off.")]
+    [DefaultValue(false)]
+    public bool TraceLag { get; set; } = false;
 }
 
 /// <summary>
