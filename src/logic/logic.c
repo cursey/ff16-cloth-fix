@@ -142,6 +142,8 @@ typedef struct FIX_TrackWindow
     long calls;
     double sum_dt;
     double sum_step;
+    long entry_calls;     /* solver-entry calls (frames) for the tracked solver */
+    double entry_sum_dt;  /* frame dt the game passed to the solver entry */
 } FIX_TrackWindow;
 
 static FIX_TrackWindow fix_track;
@@ -172,17 +174,20 @@ static void FIX_Track(uint8_t *solver, float dt, float step)
         if (fix_config.log_interval > 0) {
             const float *prm = (const float *)(solver + BNM_OFS_PARAMS);
             fix_host->Log("cloth: track %p %s wall=%.3fs calls/s=%.1f sum(dt)/s=%.3f sum(step)/s=%.3f step/dt=%.3f "
-                          "paramFps=%.1f rate=%u stable=%u p0=%.3f p2=%.3f p12=%.3f p17=%.3f p20=%.3f",
+                          "paramFps=%.1f rate=%u stable=%u p0=%.3f p2=%.3f p12=%.3f p17=%.3f p20=%.3f frames/s=%.1f frameDt/s=%.3f",
                           (void *)solver, fix_config.enabled ? "fix" : "observe", secs, fix_track.calls / secs,
                           fix_track.sum_dt / secs, fix_track.sum_step / secs,
                           fix_track.sum_dt > 0 ? fix_track.sum_step / fix_track.sum_dt : 0.0,
                           1.0f / *(float *)(solver + BNM_OFS_PARAM_DT), *(uint32_t *)(solver + BNM_OFS_PARAM_RATE),
-                          *(uint32_t *)(solver + BNM_OFS_PARAM_FRAMES), prm[0], prm[2], prm[12], prm[17], prm[20]);
+                          *(uint32_t *)(solver + BNM_OFS_PARAM_FRAMES), prm[0], prm[2], prm[12], prm[17], prm[20],
+                          fix_track.entry_calls / secs, fix_track.entry_sum_dt / secs);
         }
         fix_track.window_start_ms = now;
         fix_track.calls = 0;
         fix_track.sum_dt = 0.0;
         fix_track.sum_step = 0.0;
+        fix_track.entry_calls = 0;
+        fix_track.entry_sum_dt = 0.0;
     }
 }
 
@@ -395,6 +400,10 @@ static void FIX_BnmSolve(uint8_t *solver, float dt, uint8_t flag)
     float step;
     int n, i;
 
+    if (solver == fix_track.solver) {
+        fix_track.entry_calls++;
+        fix_track.entry_sum_dt += dt;
+    }
     if (!fix_config.enabled || fix_config.fixed_hz <= 0.0f || !(dt > 1e-8f) ||
         (acc = FIX_GetAccum(solver)) == NULL) {
         fix_original_solve(solver, dt, flag);
