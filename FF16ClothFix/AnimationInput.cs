@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using FF16ClothFix.Bonamik;
 
 namespace FF16ClothFix;
@@ -17,14 +18,27 @@ namespace FF16ClothFix;
 /// When one call takes several steps, the solver's own output from the first step would be shifted
 /// in as the animation for the next; the animated pose is put back before each further step.
 /// </para>
+/// <para>
+/// Only particles bound to a bone get the animated pose written; the others still hold the output
+/// of the last call. <see cref="IsAnimatedByGame"/> tells them apart.
+/// </para>
 /// </remarks>
 public sealed class AnimationInput
 {
     private BonamikTransform[] _animated = [];
     private BonamikInputHistory[] _history = [];
+    private BonamikTransform[] _lastOutput = [];
+    private bool[] _animatedByGame = [];
+    private bool _hasLastOutput;
 
     /// <summary>The animated pose the game handed the solver for this call, saved by <see cref="Save"/>.</summary>
     public ReadOnlySpan<BonamikTransform> Animated => _animated;
+
+    /// <summary>
+    /// Whether the game has written an animated pose for particle <paramref name="index"/>: once its
+    /// output before a call differed from what the last call left there.
+    /// </summary>
+    public bool IsAnimatedByGame(int index) => _animatedByGame[index];
 
     /// <summary>Saves the animated pose and the input history, before the solver runs.</summary>
     public void Save(ReadOnlySpan<BonamikParticle> particles)
@@ -33,6 +47,9 @@ public sealed class AnimationInput
         {
             _animated = new BonamikTransform[particles.Length];
             _history = new BonamikInputHistory[particles.Length];
+            _lastOutput = new BonamikTransform[particles.Length];
+            _animatedByGame = new bool[particles.Length];
+            _hasLastOutput = false;
         }
 
         for (var i = 0; i < particles.Length; i++)
@@ -40,7 +57,20 @@ public sealed class AnimationInput
             ref readonly var particle = ref particles[i];
             _animated[i] = particle.Output;
             _history[i] = particle.InputHistory;
+            if (_hasLastOutput && !_animatedByGame[i] && !BitwiseEquals(particle.Output, _lastOutput[i]))
+                _animatedByGame[i] = true;
         }
+    }
+
+    /// <summary>Records the output the call leaves for the bone writer, after any blending.</summary>
+    public void SaveOutput(ReadOnlySpan<BonamikParticle> particles)
+    {
+        if (particles.Length != _lastOutput.Length)
+            return;
+
+        for (var i = 0; i < particles.Length; i++)
+            _lastOutput[i] = particles[i].Output;
+        _hasLastOutput = true;
     }
 
     /// <summary>Undoes the input history shift of a call that didn't step.</summary>
@@ -62,4 +92,8 @@ public sealed class AnimationInput
         for (var i = 0; i < particles.Length; i++)
             particles[i].Output = _animated[i];
     }
+
+    private static bool BitwiseEquals(in BonamikTransform a, in BonamikTransform b) =>
+        MemoryMarshal.AsBytes(new ReadOnlySpan<BonamikTransform>(in a))
+            .SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<BonamikTransform>(in b)));
 }

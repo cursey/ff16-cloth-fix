@@ -26,10 +26,14 @@ public sealed unsafe class ClothFix : IDisposable
     private static readonly TimeSpan StaleSolverAge = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// Blending only pays off when the game updates a solver this much more often than it steps;
-    /// at about one update per step (30 fps cutscenes, characters updated at a reduced rate) it only adds lag.
+    /// Blending only pays off when the game updates a solver more often than it steps; at about one
+    /// update per step (30 fps cutscenes, characters updated at a reduced rate) it only adds lag.
+    /// A solver stops blending when its average update interval reaches this fraction of a step...
     /// </summary>
-    private const float MaxBlendedCallInterval = 0.8f;
+    private const float StopBlendingCallInterval = 0.95f;
+
+    /// <summary>...and blends again once it drops below this one, so a frame rate near the boundary doesn't flip it back and forth.</summary>
+    private const float ResumeBlendingCallInterval = 0.85f;
 
     /// <summary>Smoothing factor for each solver's average time between updates.</summary>
     private const float CallIntervalSmoothing = 0.1f;
@@ -143,8 +147,10 @@ public sealed unsafe class ClothFix : IDisposable
 
         var step = settings.FixedStep;
         state.Accumulator += dt;
-        state.CallInterval = state.CallInterval > 0f ? state.CallInterval + CallIntervalSmoothing * (dt - state.CallInterval) : dt;
-        var smooth = settings.Interpolate && state.CallInterval < step * MaxBlendedCallInterval;
+        var interval = Math.Min(dt, 2f * step); // a hitch shouldn't stop blending for long
+        state.CallInterval = state.CallInterval > 0f ? state.CallInterval + CallIntervalSmoothing * (interval - state.CallInterval) : interval;
+        state.Blending = state.CallInterval < step * (state.Blending ? StopBlendingCallInterval : ResumeBlendingCallInterval);
+        var smooth = settings.Interpolate && state.Blending;
 
         // Solvers the game updates only a few times a second still get all their time; only a hitch's backlog is dropped.
         var droppedTime = Math.Max(state.Accumulator - settings.MaxCatchUpTime, 0f);
@@ -161,6 +167,7 @@ public sealed unsafe class ClothFix : IDisposable
         if (solver->ResetFlags.ResetPending != 0)
         {
             state.Poses.Clear();
+            state.ForgetChainRoots(); // a respawn may rebuild the particle tree in place
             steps = Math.Max(steps, 1);
             droppedTime += state.Accumulator;
             state.Accumulator = 0f;
@@ -181,7 +188,7 @@ public sealed unsafe class ClothFix : IDisposable
 
             solve(solver, step, flag);
             if (settings.Interpolate)
-                state.Poses.Capture(solver->Particles, state.ChainRoots(solver), state.Animation.Animated);
+                state.Poses.Capture(solver->Particles, state.ChainRoots(solver), state.Animation);
         }
 
         if (settings.TraceLag)
@@ -189,8 +196,9 @@ public sealed unsafe class ClothFix : IDisposable
 
         var blend = smooth ? Math.Clamp(state.Accumulator / step, 0f, 1f) : 1f;
         var (blended, animated, anchored) = smooth
-            ? state.Poses.Blend(solver->Particles, state.Animation.Animated, blend, stepped: steps > 0)
+            ? state.Poses.Blend(solver->Particles, state.Animation, blend, stepped: steps > 0)
             : default;
+        state.Animation.SaveOutput(solver->Particles);
 
         _statistics.AddUpdate(dt, droppedTime, steps, blended, animated, anchored);
         return new SolverUpdate(true, steps, blend, blended, animated);

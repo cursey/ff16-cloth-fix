@@ -16,6 +16,9 @@ public sealed unsafe class SolverState
     /// <summary>Smoothed time between the game's updates of this solver, in seconds.</summary>
     public float CallInterval { get; set; }
 
+    /// <summary>Whether the game updates this solver often enough for blending between steps to pay off.</summary>
+    public bool Blending { get; set; } = true;
+
     public PoseHistory Poses { get; } = new();
 
     public AnimationInput Animation { get; } = new();
@@ -34,4 +37,6 @@ public sealed unsafe class SolverState
 
         return _chainRoots;
     }
+
+    public void ForgetChainRoots() => _chainRootsParticles = 0;
 }
