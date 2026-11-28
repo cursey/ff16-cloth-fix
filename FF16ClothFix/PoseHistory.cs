@@ -80,6 +80,9 @@ public sealed class PoseHistory
         return (blended, animated);
     }
 
+    /// <summary>Forgets the captured steps, so blending starts again from the next two.</summary>
+    public void Clear() => _captures = 0;
+
     private void Reset(int count)
     {
         _previous = new ParticlePose[count];

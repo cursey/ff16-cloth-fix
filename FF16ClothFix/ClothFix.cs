@@ -132,6 +132,17 @@ public sealed unsafe class ClothFix : IDisposable
         var steps = (int)(state.Accumulator / step);
         state.Accumulator -= steps * step;
 
+        // The game requests resets on cutscene cuts and spawns, and only performs one on a call with a
+        // real timestep. Step now, as the game would, so the reset isn't put off to the next step, and
+        // restart blending and the step phase from it instead of blending from the pose before the cut.
+        if (solver->ResetFlags.ResetPending != 0)
+        {
+            state.Poses.Clear();
+            steps = Math.Max(steps, 1);
+            droppedTime += state.Accumulator;
+            state.Accumulator = 0f;
+        }
+
         if (steps == 0)
             solve(solver, 0f, flag);
 
