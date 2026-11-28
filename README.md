@@ -7,9 +7,8 @@ The game's cloth runs faster and stiffer the higher the frame rate: at 240 fps i
 ## Install
 
 1. Install Reloaded-II and add `ffxvi.exe` to it.
-2. Install the `reloaded.sharedlib.hooks` and `Reloaded.Memory.SigScan.ReloadedII` mods.
-3. Extract the `ff16.clothfix` folder from the release zip into Reloaded-II's `Mods` folder.
-4. Enable **FF16 Cloth Fix** for Final Fantasy XVI and launch the game from Reloaded-II.
+2. Download the `.7z` from the [latest release](https://github.com/cursey/ff16-cloth-fix/releases/latest) and drag it onto the Reloaded-II window. Reloaded-II offers to fetch the two mods it depends on and keeps it up to date.
+3. Enable **FF16 Cloth Fix** for Final Fantasy XVI and launch the game from Reloaded-II.
 
 The mod finds the game code it patches by signature. On a game version it doesn't recognize, it logs that and leaves the game alone.
 
@@ -34,7 +33,7 @@ Needs the .NET 9 SDK or later.
 dotnet build -c Release
 ```
 
-With Reloaded-II installed, this builds straight into its Mods folder. `./Publish.ps1` packs a release zip into `Publish/`.
+With Reloaded-II installed, this builds straight into its Mods folder. `./Publish.ps1` packages a Reloaded-II release (with update metadata) into `Publish/ToUpload`.
 
 ## License
 
