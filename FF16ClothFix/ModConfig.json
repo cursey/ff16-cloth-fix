@@ -17,5 +17,5 @@
   "ModDependencies": [ "reloaded.sharedlib.hooks", "Reloaded.Memory.SigScan.ReloadedII" ],
   "OptionalDependencies": [],
   "SupportedAppId": [ "ffxvi.exe" ],
-  "ProjectUrl": ""
+  "ProjectUrl": "https://github.com/cursey/ff16-cloth-fix"
 }
