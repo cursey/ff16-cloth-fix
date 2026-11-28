@@ -99,9 +99,16 @@ typedef struct FIX_Accum
     FIX_ParticlePose *buffer;
     FIX_ParticlePose *prev;
     FIX_ParticlePose *cur;
+    uint8_t *moving; /* per particle: output changed between steps, i.e. animation-driven */
 } FIX_Accum;
 
 static FIX_Accum fix_accum[FIX_ACCUM_SLOTS];
+
+/* Interpolation coverage, for the tracked solver only */
+static volatile LONG fix_interp_total, fix_interp_applied, fix_interp_no_output, fix_interp_kinematic,
+    fix_interp_not_ready;
+/* On frames between steps: did the game's fresh output match the last step's snapshot? [k382 != 0][changed] */
+static volatile LONG fix_between[2][2];
 
 static FIX_Accum *FIX_GetAccum(uint8_t *solver)
 {
@@ -174,13 +181,20 @@ static void FIX_Track(uint8_t *solver, float dt, float step)
         if (fix_config.log_interval > 0) {
             const float *prm = (const float *)(solver + BNM_OFS_PARAMS);
             fix_host->Log("cloth: track %p %s wall=%.3fs calls/s=%.1f sum(dt)/s=%.3f sum(step)/s=%.3f step/dt=%.3f "
-                          "paramFps=%.1f rate=%u stable=%u p0=%.3f p2=%.3f p12=%.3f p17=%.3f p20=%.3f frames/s=%.1f frameDt/s=%.3f",
+                          "paramFps=%.1f rate=%u stable=%u p0=%.3f p2=%.3f p12=%.3f p17=%.3f p20=%.3f frames/s=%.1f frameDt/s=%.3f "
+                          "interp total=%ld applied=%ld noOutput=%ld animDriven=%ld notReady=%ld "
+                          "between k0 same/changed=%ld/%ld k1 same/changed=%ld/%ld",
                           (void *)solver, fix_config.enabled ? "fix" : "observe", secs, fix_track.calls / secs,
                           fix_track.sum_dt / secs, fix_track.sum_step / secs,
                           fix_track.sum_dt > 0 ? fix_track.sum_step / fix_track.sum_dt : 0.0,
                           1.0f / *(float *)(solver + BNM_OFS_PARAM_DT), *(uint32_t *)(solver + BNM_OFS_PARAM_RATE),
                           *(uint32_t *)(solver + BNM_OFS_PARAM_FRAMES), prm[0], prm[2], prm[12], prm[17], prm[20],
-                          fix_track.entry_calls / secs, fix_track.entry_sum_dt / secs);
+                          fix_track.entry_calls / secs, fix_track.entry_sum_dt / secs,
+                          InterlockedExchange(&fix_interp_total, 0), InterlockedExchange(&fix_interp_applied, 0),
+                          InterlockedExchange(&fix_interp_no_output, 0), InterlockedExchange(&fix_interp_kinematic, 0),
+                          InterlockedExchange(&fix_interp_not_ready, 0), InterlockedExchange(&fix_between[0][0], 0),
+                          InterlockedExchange(&fix_between[0][1], 0), InterlockedExchange(&fix_between[1][0], 0),
+                          InterlockedExchange(&fix_between[1][1], 0));
         }
         fix_track.window_start_ms = now;
         fix_track.calls = 0;
@@ -319,9 +333,11 @@ static bool FIX_EnsurePoseBuffers(FIX_Accum *acc, uint32_t count)
     if (acc->buffer) {
         HeapFree(GetProcessHeap(), 0, acc->buffer);
     }
-    acc->buffer = (FIX_ParticlePose *)HeapAlloc(GetProcessHeap(), 0, sizeof(FIX_ParticlePose) * 2 * count);
+    acc->buffer = (FIX_ParticlePose *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
+                                                 (sizeof(FIX_ParticlePose) * 2 + 1) * count);
     acc->prev = acc->buffer;
     acc->cur = acc->buffer ? acc->buffer + count : NULL;
+    acc->moving = acc->buffer ? (uint8_t *)(acc->buffer + 2 * count) : NULL;
     acc->pose_count = acc->buffer ? count : 0;
     acc->pose_captures = 0;
     return acc->buffer != NULL;
@@ -350,14 +366,21 @@ static void FIX_CapturePose(FIX_Accum *acc, uint8_t *solver)
     }
 }
 
-/* Overwrite the simulated particles' output with prev..cur blended by alpha. */
-static void FIX_ApplyInterpolatedPose(FIX_Accum *acc, uint8_t *solver, float alpha)
+/* Overwrite the simulated particles' output with prev..cur blended by alpha.
+   A particle counts as simulated when its output stays frozen between steps;
+   animation-driven particles change every frame and are left alone. */
+static void FIX_ApplyInterpolatedPose(FIX_Accum *acc, uint8_t *solver, float alpha, bool stepped)
 {
     uint8_t *parts = *(uint8_t **)(solver + BNM_OFS_PARTICLES);
     uint32_t count = *(uint32_t *)(solver + BNM_OFS_PARTICLE_COUNT);
     uint32_t i;
 
+    bool tracked = solver == fix_track.solver;
+
     if (!parts || acc->pose_captures < 2 || count != acc->pose_count) {
+        if (tracked) {
+            fix_interp_not_ready++;
+        }
         return;
     }
     for (i = 0; i < count; ++i) {
@@ -369,8 +392,29 @@ static void FIX_ApplyInterpolatedPose(FIX_Accum *acc, uint8_t *solver, float alp
         float sign, len, q[4];
         int k;
 
-        if (!p[BNM_PART_OUTPUT] || !p[BNM_PART_KINEMATIC]) {
-            continue; /* not simulated this frame, or animation-driven */
+        if (!p[BNM_PART_OUTPUT]) {
+            continue;
+        }
+        if (!stepped) {
+            /* between steps the game re-outputs the last solved pose; anything else is animation */
+            bool changed = memcmp(pos, b->pos, 12) != 0 || memcmp(rot, b->rot, 16) != 0;
+            acc->moving[i] = changed;
+            if (tracked) {
+                fix_between[p[BNM_PART_KINEMATIC] ? 1 : 0][changed ? 1 : 0]++;
+            }
+        }
+        if (tracked) {
+            fix_interp_total++;
+            if (!p[BNM_PART_OUTPUT]) {
+                fix_interp_no_output++;
+            } else if (acc->moving[i]) {
+                fix_interp_kinematic++;
+            } else {
+                fix_interp_applied++;
+            }
+        }
+        if (acc->moving[i]) {
+            continue; /* animation-driven */
         }
         for (k = 0; k < 3; ++k) {
             pos[k] = a->pos[k] + (b->pos[k] - a->pos[k]) * alpha;
@@ -429,7 +473,7 @@ static void FIX_BnmSolve(uint8_t *solver, float dt, uint8_t flag)
         }
     }
     if (fix_config.interpolate) {
-        FIX_ApplyInterpolatedPose(acc, solver, FIX_Clamp(acc->time / step, 0.0f, 1.0f));
+        FIX_ApplyInterpolatedPose(acc, solver, FIX_Clamp(acc->time / step, 0.0f, 1.0f), n > 0);
     }
 }
 
