@@ -108,18 +108,13 @@ public sealed unsafe class ClothFix : IDisposable
 
         var step = settings.FixedStep;
         state.Accumulator += dt;
+
+        // Solvers the game updates only a few times a second still get all their time; only a hitch's backlog is dropped.
+        var droppedTime = Math.Max(state.Accumulator - settings.MaxCatchUpTime, 0f);
+        state.Accumulator -= droppedTime;
+
         var steps = (int)(state.Accumulator / step);
-        var droppedTime = 0f;
-        if (steps > settings.MaxStepsPerFrame)
-        {
-            steps = settings.MaxStepsPerFrame;
-            droppedTime = state.Accumulator - steps * step;
-            state.Accumulator = 0f; // drop the backlog after a hitch
-        }
-        else
-        {
-            state.Accumulator -= steps * step;
-        }
+        state.Accumulator -= steps * step;
 
         if (steps == 0)
             solve(solver, 0f, flag);

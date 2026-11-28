@@ -10,7 +10,7 @@ public sealed record ClothSettings(
     bool Enabled,
     float SimulationRate,
     bool Interpolate,
-    int MaxStepsPerFrame,
+    float MaxCatchUpTime,
     float MinFrameTime,
     float MaxFrameTime,
     float TimeScale,
@@ -23,13 +23,14 @@ public sealed record ClothSettings(
 
     public static ClothSettings From(Config config)
     {
+        var simulationRate = Math.Max(config.SimulationRate, 0f);
         var minFrameTime = config.MinFrameTime > 0f ? config.MinFrameTime : 0.002f;
 
         return new ClothSettings(
             Enabled: config.Enabled,
-            SimulationRate: Math.Max(config.SimulationRate, 0f),
+            SimulationRate: simulationRate,
             Interpolate: config.Interpolate,
-            MaxStepsPerFrame: Math.Max(config.MaxStepsPerFrame, 1),
+            MaxCatchUpTime: simulationRate > 0f ? Math.Max(config.MaxCatchUpTime, 1f / simulationRate) : 0f, // at least one step
             MinFrameTime: minFrameTime,
             MaxFrameTime: Math.Max(config.MaxFrameTime, minFrameTime),
             TimeScale: config.TimeScale > 0f ? config.TimeScale : 1f,

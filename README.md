@@ -52,7 +52,7 @@ Don't inject `ff16fix_inject.exe` into a game that runs the mod: both patch the 
 | Enabled | `enabled` | on |
 | Simulation Rate (Hz) | `fixed_hz` | 30 |
 | Interpolate | `interpolate` | on |
-| Max Steps Per Frame | `max_steps` | 4 |
+| Max Catch-Up Time (s) | (`max_steps` = 4 steps) | 0.25 |
 | Min / Max Frame Time (s) | `min_dt` / `max_dt` | 0.002 / 0.05 |
 | Time Scale | `time_scale` | 1 |
 | Force Parameter Set (fps) | `param_fps` | 0 |

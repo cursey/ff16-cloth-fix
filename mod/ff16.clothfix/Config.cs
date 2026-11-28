@@ -27,10 +27,10 @@ public class Config : Configurable<Config>
     public bool Interpolate { get; set; } = true;
 
     [Category("Fix")]
-    [DisplayName("Max Steps Per Frame")]
-    [Description("Most fixed steps run in one frame. After a longer hitch the remaining time is dropped.")]
-    [DefaultValue(4)]
-    public int MaxStepsPerFrame { get; set; } = 4;
+    [DisplayName("Max Catch-Up Time (s)")]
+    [Description("Most real time a solver catches up on in one update. A longer hitch, such as a load, is dropped instead of simulated.")]
+    [DefaultValue(0.25f)]
+    public float MaxCatchUpTime { get; set; } = 0.25f;
 
     [Category("Per-Frame Mode")]
     [DisplayName("Min Frame Time (s)")]
