@@ -32,12 +32,17 @@ typedef struct HOST_Hook
 
 static void Host_BnmUpdateTimestepDetour(uint8_t *solver, float *dt, float *step_out,
                                          float *frame_norm_out, float *scaled_dt_out);
+static void Host_BnmSolveDetour(uint8_t *solver, float dt, uint8_t flag);
 
 static HOST_Hook host_hooks[FIX_HOOK_COUNT] = {
     { "Bnm::UpdateTimestep", 0x1408b6674ull,
       /* mov rax,rsp; mov [rax+8],rbx; mov [rax+10h],rbp; mov [rax+18h],rsi */
       { 0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x08, 0x48, 0x89, 0x68, 0x10, 0x48, 0x89, 0x70, 0x18 }, 15,
       (void *)Host_BnmUpdateTimestepDetour, NULL, NULL, { 0 }, false },
+    { "Bnm::Solve", 0x1408b6e24ull,
+      /* mov rax,rsp; mov [rax+8],rbx; mov [rax+10h],rsi; mov [rax+18h],r8b */
+      { 0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x08, 0x48, 0x89, 0x70, 0x10, 0x44, 0x88, 0x40, 0x18 }, 15,
+      (void *)Host_BnmSolveDetour, NULL, NULL, { 0 }, false },
 };
 
 static HMODULE host_self;
@@ -241,6 +246,20 @@ static void Host_BnmUpdateTimestepDetour(uint8_t *solver, float *dt, float *step
         fn = (FIX_BnmUpdateTimestepFunc)host_hooks[FIX_HOOK_BNM_UPDATE_TIMESTEP].trampoline;
     }
     fn(solver, dt, step_out, frame_norm_out, scaled_dt_out);
+    ReleaseSRWLockShared(&host_module_lock);
+    InterlockedDecrement(&host_in_flight);
+}
+
+static void Host_BnmSolveDetour(uint8_t *solver, float dt, uint8_t flag)
+{
+    FIX_BnmSolveFunc fn;
+    InterlockedIncrement(&host_in_flight);
+    AcquireSRWLockShared(&host_module_lock);
+    fn = host_module ? host_module->BnmSolve : NULL;
+    if (!fn) {
+        fn = (FIX_BnmSolveFunc)host_hooks[FIX_HOOK_BNM_SOLVE].trampoline;
+    }
+    fn(solver, dt, flag);
     ReleaseSRWLockShared(&host_module_lock);
     InterlockedDecrement(&host_in_flight);
 }

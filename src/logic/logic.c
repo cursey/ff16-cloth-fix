@@ -19,6 +19,8 @@
  *   max_dt=0.05      ; largest frame time used (20 fps), the game's largest bucket
  *   time_scale=1     ; debug: scales the cloth timestep (0.25 = slow motion)
  *   param_fps=0      ; 0 = game blends its per-fps parameter sets; N = force the N fps blend
+ *   fixed_hz=0       ; 0 = simulate every frame; N = simulate in fixed 1/N steps
+ *   max_steps=4      ; most fixed steps per frame
  *   log_interval=5   ; seconds between stats lines, 0 = off
  */
 #define WIN32_LEAN_AND_MEAN
@@ -53,6 +55,8 @@ typedef struct FIX_ClothConfig
     float max_dt;
     float time_scale; /* debug: multiplies the cloth timestep (0.25 = obvious slow motion) */
     float param_fps;  /* 0 = game picks the per-fps parameter blend; else force this fps */
+    float fixed_hz;   /* 0 = simulate every frame; else simulate at this fixed rate */
+    int max_steps;    /* cap on fixed steps per frame (spiral-of-death guard) */
     int log_interval;
 } FIX_ClothConfig;
 
@@ -70,6 +74,42 @@ typedef struct FIX_ClothStats
 static const FIX_HostAPI *fix_host;
 static FIX_BnmUpdateTimestepFunc fix_original;
 static BNM_ApplyParamRateFunc fix_apply_param_rate;
+static FIX_BnmSolveFunc fix_original_solve;
+
+/* Per-solver time accumulator for fixed-rate stepping. Open addressing keyed by
+   solver pointer; each solver is only ever updated by one thread at a time. */
+#define FIX_ACCUM_SLOTS 4096
+
+typedef struct FIX_Accum
+{
+    uint8_t *volatile solver;
+    float time;
+} FIX_Accum;
+
+static FIX_Accum fix_accum[FIX_ACCUM_SLOTS];
+
+static FIX_Accum *FIX_GetAccum(uint8_t *solver)
+{
+    uintptr_t h = ((uintptr_t)solver >> 4) * 0x9E3779B97F4A7C15ull;
+    unsigned i, n;
+    for (n = 0, i = (unsigned)(h >> 52) & (FIX_ACCUM_SLOTS - 1); n < FIX_ACCUM_SLOTS;
+         ++n, i = (i + 1) & (FIX_ACCUM_SLOTS - 1)) {
+        uint8_t *cur = fix_accum[i].solver;
+        if (cur == solver) {
+            return &fix_accum[i];
+        }
+        if (cur == NULL) {
+            if (InterlockedCompareExchangePointer((PVOID volatile *)&fix_accum[i].solver, solver, NULL) == NULL) {
+                fix_accum[i].time = 0.0f;
+                return &fix_accum[i];
+            }
+            if (fix_accum[i].solver == solver) {
+                return &fix_accum[i];
+            }
+        }
+    }
+    return NULL; /* table full: fall back to per-frame stepping */
+}
 static FIX_ClothConfig fix_config;
 static FIX_ClothStats fix_stats;
 static volatile LONG64 fix_next_log_ms;
@@ -145,6 +185,11 @@ static void FIX_LoadConfig(void)
     fix_config.max_dt = FIX_ReadIniFloat("max_dt", 0.05f);
     fix_config.time_scale = FIX_ReadIniFloat("time_scale", 1.0f);
     fix_config.param_fps = FIX_ReadIniFloat("param_fps", 0.0f);
+    fix_config.fixed_hz = FIX_ReadIniFloat("fixed_hz", 0.0f);
+    fix_config.max_steps = GetPrivateProfileIntA("cloth", "max_steps", 4, fix_host->ini_path);
+    if (fix_config.max_steps < 1) {
+        fix_config.max_steps = 1;
+    }
     fix_config.log_interval = GetPrivateProfileIntA("cloth", "log_interval", 5, fix_host->ini_path);
     if (fix_config.time_scale <= 0.0f) {
         fix_config.time_scale = 1.0f;
@@ -234,6 +279,37 @@ static void FIX_BnmUpdateTimestep(uint8_t *solver, float *dt, float *step_out, f
     FIX_MaybeLog();
 }
 
+/* Solver entry: with fixed_hz set, simulate in whole fixed steps and pass dt = 0
+   on frames between steps (the solver then only re-outputs its current pose). */
+static void FIX_BnmSolve(uint8_t *solver, float dt, uint8_t flag)
+{
+    FIX_Accum *acc;
+    float step;
+    int n, i;
+
+    if (!fix_config.enabled || fix_config.fixed_hz <= 0.0f || !(dt > 1e-8f) ||
+        (acc = FIX_GetAccum(solver)) == NULL) {
+        fix_original_solve(solver, dt, flag);
+        return;
+    }
+    step = 1.0f / fix_config.fixed_hz;
+    acc->time += dt;
+    n = (int)(acc->time / step);
+    if (n > fix_config.max_steps) {
+        n = fix_config.max_steps;
+        acc->time = 0.0f; /* drop the backlog after a hitch */
+    } else {
+        acc->time -= n * step;
+    }
+    if (n == 0) {
+        fix_original_solve(solver, 0.0f, flag);
+        return;
+    }
+    for (i = 0; i < n; ++i) {
+        fix_original_solve(solver, step, flag);
+    }
+}
+
 static bool FIX_Load(const FIX_HostAPI *host)
 {
     fix_host = host;
@@ -241,14 +317,20 @@ static bool FIX_Load(const FIX_HostAPI *host)
     if (!fix_original) {
         return false;
     }
+    fix_original_solve = (FIX_BnmSolveFunc)host->GetOriginal(FIX_HOOK_BNM_SOLVE);
+    if (!fix_original_solve) {
+        return false;
+    }
+    memset(fix_accum, 0, sizeof(fix_accum));
     fix_apply_param_rate = (BNM_ApplyParamRateFunc)(host->image_base + (BNM_VA_APPLY_PARAM_RATE - 0x140000000ull));
     FIX_LoadConfig();
     memset(&fix_stats, 0, sizeof(fix_stats));
     memset(&fix_track, 0, sizeof(fix_track));
     fix_next_log_ms = 0;
-    host->Log("cloth: logic loaded, enabled=%d min_dt=%g max_dt=%g time_scale=%g param_fps=%g log_interval=%d",
+    host->Log("cloth: logic loaded, enabled=%d min_dt=%g max_dt=%g time_scale=%g param_fps=%g fixed_hz=%g "
+              "max_steps=%d log_interval=%d",
               fix_config.enabled, fix_config.min_dt, fix_config.max_dt, fix_config.time_scale, fix_config.param_fps,
-              fix_config.log_interval);
+              fix_config.fixed_hz, fix_config.max_steps, fix_config.log_interval);
     return true;
 }
 
@@ -266,6 +348,7 @@ static const FIX_Module fix_module = {
     FIX_Load,
     FIX_Unload,
     FIX_BnmUpdateTimestep,
+    FIX_BnmSolve,
 };
 
 __declspec(dllexport) const FIX_Module *FIX_GetModule(void)

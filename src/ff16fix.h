@@ -14,7 +14,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define FIX_API_VERSION 1
+#define FIX_API_VERSION 2
 
 /* Hooked game functions. Static addresses are for ffxvi.exe 1.03 (PE time 2025-02-14). */
 typedef enum FIX_HookID
@@ -22,11 +22,16 @@ typedef enum FIX_HookID
     /* Bonamik solver: per-substep frame-rate estimator, static VA 0x1408b6674.
        void (solver *s, float *dt, float *stepOut, float *frameNormOut, float *scaledDtOut) */
     FIX_HOOK_BNM_UPDATE_TIMESTEP = 0,
+    /* Bonamik solver entry, static VA 0x1408b6e24, called once per sim update from 0x1408c358b.
+       void (solver *s, float dt, uint8_t flag); dt < 1e-8 skips simulation but still outputs the pose. */
+    FIX_HOOK_BNM_SOLVE,
     FIX_HOOK_COUNT
 } FIX_HookID;
 
 typedef void (*FIX_BnmUpdateTimestepFunc)(uint8_t *solver, float *dt, float *step_out,
                                           float *frame_norm_out, float *scaled_dt_out);
+
+typedef void (*FIX_BnmSolveFunc)(uint8_t *solver, float dt, uint8_t flag);
 
 typedef struct FIX_HostAPI
 {
@@ -44,6 +49,7 @@ typedef struct FIX_Module
     void (*Unload)(void);
     /* One entry per FIX_HookID; NULL means "call the original". */
     FIX_BnmUpdateTimestepFunc BnmUpdateTimestep;
+    FIX_BnmSolveFunc BnmSolve;
 } FIX_Module;
 
 /* Exported by the logic DLL. */
