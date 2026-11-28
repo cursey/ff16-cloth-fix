@@ -1,4 +1,4 @@
-﻿/*
+/*
  * This file and other files in the `Template` folder are intended to be left unedited (if possible),
  * to make it easier to upgrade to newer versions of the template.
 */
@@ -6,10 +6,10 @@
 using Reloaded.Hooks.ReloadedII.Interfaces;
 using Reloaded.Mod.Interfaces;
 using Reloaded.Mod.Interfaces.Internal;
-using ff16.clothfix.Template.Configuration;
-using ff16.clothfix.Configuration;
+using FF16ClothFix.Template.Configuration;
+using FF16ClothFix.Configuration;
 
-namespace ff16.clothfix.Template;
+namespace FF16ClothFix.Template;
 
 public class Startup : IMod
 {
@@ -43,7 +43,7 @@ public class Startup : IMod
     /// <summary>
     /// Encapsulates your mod logic.
     /// </summary>
-    private ModBase _mod = new Mod();
+    private ModBase _mod = new();
 
     /// <summary>
     /// Entry point for your mod.

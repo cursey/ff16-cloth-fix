@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
-using ff16.clothfix.Bonamik;
+using FF16ClothFix.Bonamik;
 using Reloaded.Hooks.Definitions;
 
-namespace ff16.clothfix;
+namespace FF16ClothFix;
 
 /// <summary>
 /// Makes Bonamik cloth frame-rate independent.

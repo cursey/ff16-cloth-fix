@@ -1,6 +1,6 @@
 using Reloaded.Hooks.Definitions.X64;
 
-namespace ff16.clothfix.Bonamik;
+namespace FF16ClothFix.Bonamik;
 
 /// <summary>
 /// Bonamik functions the fix hooks or calls, with signatures unique in ffxvi.exe 1.03.

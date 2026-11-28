@@ -1,7 +1,7 @@
-﻿using Reloaded.Mod.Interfaces;
-using ff16.clothfix.Configuration;
+using Reloaded.Mod.Interfaces;
+using FF16ClothFix.Configuration;
 
-namespace ff16.clothfix.Template.Configuration;
+namespace FF16ClothFix.Template.Configuration;
 
 public class Configurator : IConfiguratorV3
 {

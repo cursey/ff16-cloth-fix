@@ -1,21 +1,21 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Drawing;
-using ff16.clothfix.Bonamik;
-using ff16.clothfix.Configuration;
-using ff16.clothfix.Template;
+using FF16ClothFix.Bonamik;
+using FF16ClothFix.Configuration;
+using FF16ClothFix.Template;
 using Reloaded.Hooks.ReloadedII.Interfaces;
 using Reloaded.Memory.SigScan.ReloadedII.Interfaces;
 using Reloaded.Mod.Interfaces;
 
-namespace ff16.clothfix;
+namespace FF16ClothFix;
 
 /// <summary>
 /// Finds the Bonamik functions in the game and hooks them with <see cref="ClothFix"/>.
 /// </summary>
-public class Mod : ModBase
+public sealed class Mod : ModBase
 {
-    private readonly ILogger _logger = null!;
-    private readonly ClothFix _clothFix = null!;
+    private readonly ILogger _logger;
+    private readonly ClothFix _clothFix;
 
     public Mod(ModContext context)
     {
@@ -67,7 +67,4 @@ public class Mod : ModBase
     private void Log(string message) => Log(message, Color.LightSkyBlue);
 
     private void Log(string message, Color color) => _logger.WriteLineAsync($"[ff16.clothfix] {message}", color);
-
-    /// <summary>Placeholder the template's <see cref="Startup"/> holds until the mod loader starts the mod.</summary>
-    public Mod() { }
 }

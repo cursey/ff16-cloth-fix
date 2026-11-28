@@ -1,6 +1,6 @@
-using ff16.clothfix.Configuration;
+using FF16ClothFix.Configuration;
 
-namespace ff16.clothfix;
+namespace FF16ClothFix;
 
 /// <summary>
 /// A validated, immutable snapshot of <see cref="Config"/>. Hooks read it once per call,

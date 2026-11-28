@@ -1,8 +1,8 @@
-﻿using Reloaded.Mod.Interfaces;
+using Reloaded.Mod.Interfaces;
 using IReloadedHooks = Reloaded.Hooks.ReloadedII.Interfaces.IReloadedHooks;
-using ff16.clothfix.Configuration;
+using FF16ClothFix.Configuration;
 
-namespace ff16.clothfix.Template;
+namespace FF16ClothFix.Template;
 
 /// <summary>
 /// Represents information passed in from the mod loader template to the implementing mod.

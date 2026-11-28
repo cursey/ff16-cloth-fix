@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace ff16.clothfix;
+namespace FF16ClothFix;
 
 /// <summary>
 /// Counters for the periodic stats line, the only way to check the fix without seeing the game.

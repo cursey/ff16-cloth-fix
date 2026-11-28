@@ -1,8 +1,8 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using ff16.clothfix.Bonamik;
+using FF16ClothFix.Bonamik;
 
-namespace ff16.clothfix;
+namespace FF16ClothFix;
 
 /// <summary>
 /// The output pose of a solver's particles after its last two fixed steps, used to render

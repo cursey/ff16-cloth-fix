@@ -1,7 +1,6 @@
-tools/
-build/
-*.zip
-analysis/strings.txt
-mod/**/bin/
-mod/**/obj/
-mod/**/Publish/
+bin/
+obj/
+Publish/
+.vs/
+.idea/
+*.user

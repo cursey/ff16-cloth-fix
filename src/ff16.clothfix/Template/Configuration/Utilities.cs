@@ -1,6 +1,6 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 
-namespace ff16.clothfix.Template.Configuration;
+namespace FF16ClothFix.Template.Configuration;
 
 public class Utilities
 {

@@ -1,11 +1,11 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 
-namespace ff16.clothfix.Bonamik;
+namespace FF16ClothFix.Bonamik;
 
 /// <summary>
 /// The fields of a Bonamik cloth solver (component sim + 0x7A0) that the fix reads or writes.
-/// Offsets are for ffxvi.exe 1.03. See Questlog ff16-cloth-fix#bonamik-re-notes.
+/// Offsets are for ffxvi.exe 1.03. See docs/how-it-works.md.
 /// </summary>
 [StructLayout(LayoutKind.Explicit)]
 public unsafe struct BonamikSolver

@@ -1,7 +1,7 @@
-﻿using System.ComponentModel;
-using ff16.clothfix.Template.Configuration;
+using System.ComponentModel;
+using FF16ClothFix.Template.Configuration;
 
-namespace ff16.clothfix.Configuration;
+namespace FF16ClothFix.Configuration;
 
 /// <summary>
 /// User settings, edited from the Reloaded-II launcher. Saving applies them to the running game.

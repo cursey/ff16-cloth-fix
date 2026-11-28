@@ -1,6 +1,6 @@
-﻿using ff16.clothfix.Configuration;
+using FF16ClothFix.Configuration;
 
-namespace ff16.clothfix.Template;
+namespace FF16ClothFix.Template;
 
 /// <summary>
 /// Base class for implementing mod functionality.

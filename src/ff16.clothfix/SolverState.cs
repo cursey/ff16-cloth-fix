@@ -1,4 +1,4 @@
-namespace ff16.clothfix;
+namespace FF16ClothFix;
 
 /// <summary>
 /// Fixed-rate stepping state for one solver. The game updates each solver from one thread at a time.
