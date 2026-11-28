@@ -68,7 +68,12 @@ public sealed class PoseHistory
             ref readonly var from = ref _previous[i];
             ref readonly var to = ref _current[i];
             particle.OutputPosition = Vector3.Lerp(from.Position, to.Position, alpha);
-            particle.OutputRotation = Quaternion.Lerp(from.Rotation, to.Rotation, alpha); // normalized, along the short arc
+
+            // Normalized and along the short arc. A degenerate (zero) rotation would blend to NaN, so it keeps the solver's.
+            var rotation = Quaternion.Lerp(from.Rotation, to.Rotation, alpha);
+            if (!float.IsNaN(rotation.W))
+                particle.OutputRotation = rotation;
+
             blended++;
         }
 

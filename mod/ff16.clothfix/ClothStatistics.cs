@@ -34,10 +34,10 @@ public sealed class ClothStatistics
         var updates = PerSecond(ref _solverUpdates);
         var steps = PerSecond(ref _fixedSteps);
         var frameTime = PerSecond(ref _frameTimeMicroseconds) / 1e6;
-        double PerSolver(double rate) => solverCount > 0 ? rate / solverCount : 0;
 
-        return $"{solverCount} solvers, {updates:F0} updates/s, per solver: {PerSolver(steps):F1} fixed steps/s " +
-               $"from {PerSolver(frameTime):F2} s/s of frame time; " +
+        // Steps per second of fed frame time should equal the simulation rate; less means time was dropped.
+        return $"{solverCount} solvers, {updates:F0} updates/s, {steps:F0} fixed steps/s for {frameTime:F1} s/s of frame time " +
+               $"({(frameTime > 0 ? steps / frameTime : 0):F1} steps per solver-second), " +
                $"{PerSecond(ref _blendedParticles):F0} particles blended/s, {PerSecond(ref _animatedParticles):F0} animated/s";
     }
 }
