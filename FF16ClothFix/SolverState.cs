@@ -10,6 +10,8 @@ public sealed class SolverState
 
     public PoseHistory Poses { get; } = new();
 
+    public AnimationInput Animation { get; } = new();
+
     /// <summary><see cref="Environment.TickCount64"/> of the last update, for pruning destroyed solvers.</summary>
     public long LastUpdateTicks { get; set; }
 }

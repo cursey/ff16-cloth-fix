@@ -89,17 +89,31 @@ public readonly record struct BonamikResetFlags(byte ForceTeleport, byte Rebuild
 /// output fields; the solver replaces it with its result, in model space, and the bone writer reads it from there.
 /// </summary>
 [StructLayout(LayoutKind.Explicit, Size = 0x3A0)]
-public struct BonamikParticle
+public unsafe struct BonamikParticle
 {
-    /// <summary>Animated rotation of the previous solver call. Every call, including dt = 0, shifts the input history (0x1408B8E94).</summary>
+    public const int MaxChildren = 7;
+
+    /// <summary>
+    /// Animated pose of the previous and the last solver call; within a call, of the previous call and this one.
+    /// Every call, including dt = 0, shifts it (0x1408B8E94), and a step reads it to carry the cloth with its root.
+    /// </summary>
+    [FieldOffset(0x110)] public BonamikInputHistory InputHistory;
+
     [FieldOffset(0x110)] public Quaternion PreviousInputRotation;
 
-    /// <summary>Animated rotation of the last solver call; within a call, of this one.</summary>
     [FieldOffset(0x140)] public Quaternion InputRotation;
+
+    /// <summary>The pose the bone writer reads. Before each call the game writes the animated pose here.</summary>
+    [FieldOffset(0x200)] public BonamikTransform Output;
 
     [FieldOffset(0x200)] public Quaternion OutputRotation;
 
     [FieldOffset(0x210)] public Vector3 OutputPosition;
+
+    [FieldOffset(0x244)] public uint ChildCount;
+
+    /// <summary>Links to the particles hanging from this one; each link holds the child at + 8.</summary>
+    [FieldOffset(0x248)] public fixed ulong ChildLinks[MaxChildren];
 
     /// <summary>Per-particle factor of the root-rotation carry.</summary>
     [FieldOffset(0x2B8)] public float CarryScale;
@@ -114,4 +128,24 @@ public struct BonamikParticle
 
     /// <summary>Set when the solver wrote a pose for the bone writer this call.</summary>
     public readonly bool HasOutput => _hasOutput != 0;
+}
+
+/// <summary>A bone pose as the solver stores it: rotation, position and scale, 16 bytes each.</summary>
+[StructLayout(LayoutKind.Explicit, Size = 0x30)]
+public struct BonamikTransform
+{
+    [FieldOffset(0x00)] public Quaternion Rotation;
+
+    [FieldOffset(0x10)] public Vector3 Position;
+
+    [FieldOffset(0x20)] public Vector4 Scale;
+}
+
+/// <summary>A particle's animated pose of the previous solver call and of the last one.</summary>
+[StructLayout(LayoutKind.Sequential, Size = 0x60)]
+public struct BonamikInputHistory
+{
+    public BonamikTransform Previous;
+
+    public BonamikTransform Current;
 }

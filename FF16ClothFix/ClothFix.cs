@@ -153,11 +153,19 @@ public sealed unsafe class ClothFix : IDisposable
             state.Accumulator = 0f;
         }
 
+        state.Animation.Save(solver->Particles);
+
         if (steps == 0)
+        {
             solve(solver, 0f, flag);
+            state.Animation.RestoreHistory(solver->Particles);
+        }
 
         for (var i = 0; i < steps; i++)
         {
+            if (i > 0)
+                state.Animation.RestoreAnimated(solver->Particles);
+
             solve(solver, step, flag);
             if (settings.Interpolate)
                 state.Poses.Capture(solver->Particles);
