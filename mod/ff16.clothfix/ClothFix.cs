@@ -109,9 +109,11 @@ public sealed unsafe class ClothFix : IDisposable
         var step = settings.FixedStep;
         state.Accumulator += dt;
         var steps = (int)(state.Accumulator / step);
+        var droppedTime = 0f;
         if (steps > settings.MaxStepsPerFrame)
         {
             steps = settings.MaxStepsPerFrame;
+            droppedTime = state.Accumulator - steps * step;
             state.Accumulator = 0f; // drop the backlog after a hitch
         }
         else
@@ -133,7 +135,7 @@ public sealed unsafe class ClothFix : IDisposable
             ? state.Poses.Blend(solver->Particles, Math.Clamp(state.Accumulator / step, 0f, 1f), stepped: steps > 0)
             : default;
 
-        _statistics.AddUpdate(dt, steps, blended, animated);
+        _statistics.AddUpdate(dt, droppedTime, steps, blended, animated);
     }
 
     /// <summary>

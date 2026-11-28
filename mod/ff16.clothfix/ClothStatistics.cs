@@ -11,14 +11,16 @@ public sealed class ClothStatistics
     private long _solverUpdates;
     private long _fixedSteps;
     private long _frameTimeMicroseconds;
+    private long _droppedTimeMicroseconds;
     private long _blendedParticles;
     private long _animatedParticles;
     private long _windowStart = Stopwatch.GetTimestamp();
 
-    public void AddUpdate(float frameTime, int fixedSteps, int blendedParticles, int animatedParticles)
+    public void AddUpdate(float frameTime, float droppedTime, int fixedSteps, int blendedParticles, int animatedParticles)
     {
         Interlocked.Increment(ref _solverUpdates);
         Interlocked.Add(ref _frameTimeMicroseconds, (long)(frameTime * 1e6f));
+        Interlocked.Add(ref _droppedTimeMicroseconds, (long)(droppedTime * 1e6f));
         Interlocked.Add(ref _fixedSteps, fixedSteps);
         Interlocked.Add(ref _blendedParticles, blendedParticles);
         Interlocked.Add(ref _animatedParticles, animatedParticles);
@@ -34,10 +36,11 @@ public sealed class ClothStatistics
         var updates = PerSecond(ref _solverUpdates);
         var steps = PerSecond(ref _fixedSteps);
         var frameTime = PerSecond(ref _frameTimeMicroseconds) / 1e6;
+        var droppedTime = PerSecond(ref _droppedTimeMicroseconds) / 1e6;
 
         // Steps per second of fed frame time should equal the simulation rate; less means time was dropped.
         return $"{solverCount} solvers, {updates:F0} updates/s, {steps:F0} fixed steps/s for {frameTime:F1} s/s of frame time " +
-               $"({(frameTime > 0 ? steps / frameTime : 0):F1} steps per solver-second), " +
+               $"({(frameTime > 0 ? steps / frameTime : 0):F1} steps per solver-second, {droppedTime:F1} s/s dropped after hitches), " +
                $"{PerSecond(ref _blendedParticles):F0} particles blended/s, {PerSecond(ref _animatedParticles):F0} animated/s";
     }
 }
