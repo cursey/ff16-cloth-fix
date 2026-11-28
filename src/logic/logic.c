@@ -17,6 +17,8 @@
  *   enabled=1        ; 0 = observe only
  *   min_dt=0.002     ; smallest frame time used (500 fps)
  *   max_dt=0.05      ; largest frame time used (20 fps), the game's largest bucket
+ *   time_scale=1     ; debug: scales the cloth timestep (0.25 = slow motion)
+ *   param_fps=0      ; 0 = game blends its per-fps parameter sets; N = force the N fps blend
  *   log_interval=5   ; seconds between stats lines, 0 = off
  */
 #define WIN32_LEAN_AND_MEAN
@@ -33,12 +35,24 @@
 #define BNM_OFS_REFERENCE_DT 0x2afc  /* float: reference timestep fed to the integrator */
 #define BNM_OFS_BUCKET_TARGET_DT 0x2b08 /* float: 1 / bucket fps the game ramps toward */
 #define BNM_OFS_SMOOTH_ALPHA 0x8fc   /* float: smoothing factor (clamped to [0.1, 1]) */
+#define BNM_OFS_PARAM_DT 0x3400      /* float: 1 / fps used to blend the per-fps parameter sets */
+#define BNM_OFS_PARAM_RATE 0x3404    /* uint32: measured fps, rounded up to 5, min 10 */
+#define BNM_OFS_PARAM_FRAMES 0x3408  /* uint32: calls the measured fps has been stable */
+#define BNM_OFS_PARAMS 0x17e4        /* float[29]: live per-fps multipliers (blend of the authored sets) */
+#define BNM_OFS_PARAM_SETS 0x33b8    /* {uint32 fps; float *params}[count], authored per character */
+#define BNM_OFS_PARAM_SET_COUNT 0x33c0
+
+/* 0x1408b7b90: re-blends +0x17e4 from the authored sets using fps = 1 / +0x3400 */
+#define BNM_VA_APPLY_PARAM_RATE 0x1408b7b90ull
+typedef void (*BNM_ApplyParamRateFunc)(uint8_t *solver);
 
 typedef struct FIX_ClothConfig
 {
     bool enabled;
     float min_dt;
     float max_dt;
+    float time_scale; /* debug: multiplies the cloth timestep (0.25 = obvious slow motion) */
+    float param_fps;  /* 0 = game picks the per-fps parameter blend; else force this fps */
     int log_interval;
 } FIX_ClothConfig;
 
@@ -55,6 +69,7 @@ typedef struct FIX_ClothStats
 
 static const FIX_HostAPI *fix_host;
 static FIX_BnmUpdateTimestepFunc fix_original;
+static BNM_ApplyParamRateFunc fix_apply_param_rate;
 static FIX_ClothConfig fix_config;
 static FIX_ClothStats fix_stats;
 static volatile LONG64 fix_next_log_ms;
@@ -98,10 +113,14 @@ static void FIX_Track(uint8_t *solver, float dt, float step)
     if (now - fix_track.window_start_ms >= 1000) {
         double secs = (now - fix_track.window_start_ms) / 1000.0;
         if (fix_config.log_interval > 0) {
-            fix_host->Log("cloth: track %p %s wall=%.3fs calls/s=%.1f sum(dt)/s=%.3f sum(step)/s=%.3f step/dt=%.3f",
+            const float *prm = (const float *)(solver + BNM_OFS_PARAMS);
+            fix_host->Log("cloth: track %p %s wall=%.3fs calls/s=%.1f sum(dt)/s=%.3f sum(step)/s=%.3f step/dt=%.3f "
+                          "paramFps=%.1f rate=%u stable=%u p0=%.3f p2=%.3f p12=%.3f p17=%.3f p20=%.3f",
                           (void *)solver, fix_config.enabled ? "fix" : "observe", secs, fix_track.calls / secs,
                           fix_track.sum_dt / secs, fix_track.sum_step / secs,
-                          fix_track.sum_dt > 0 ? fix_track.sum_step / fix_track.sum_dt : 0.0);
+                          fix_track.sum_dt > 0 ? fix_track.sum_step / fix_track.sum_dt : 0.0,
+                          1.0f / *(float *)(solver + BNM_OFS_PARAM_DT), *(uint32_t *)(solver + BNM_OFS_PARAM_RATE),
+                          *(uint32_t *)(solver + BNM_OFS_PARAM_FRAMES), prm[0], prm[2], prm[12], prm[17], prm[20]);
         }
         fix_track.window_start_ms = now;
         fix_track.calls = 0;
@@ -124,7 +143,12 @@ static void FIX_LoadConfig(void)
     fix_config.enabled = GetPrivateProfileIntA("cloth", "enabled", 1, fix_host->ini_path) != 0;
     fix_config.min_dt = FIX_ReadIniFloat("min_dt", 0.002f);
     fix_config.max_dt = FIX_ReadIniFloat("max_dt", 0.05f);
+    fix_config.time_scale = FIX_ReadIniFloat("time_scale", 1.0f);
+    fix_config.param_fps = FIX_ReadIniFloat("param_fps", 0.0f);
     fix_config.log_interval = GetPrivateProfileIntA("cloth", "log_interval", 5, fix_host->ini_path);
+    if (fix_config.time_scale <= 0.0f) {
+        fix_config.time_scale = 1.0f;
+    }
     if (fix_config.min_dt <= 0.0f) {
         fix_config.min_dt = 0.002f;
     }
@@ -176,11 +200,24 @@ static void FIX_BnmUpdateTimestep(uint8_t *solver, float *dt, float *step_out, f
             prev = raw;
         }
         fixed_ref = prev + alpha * (FIX_Clamp(raw, fix_config.min_dt, fix_config.max_dt) - prev);
-        *reference = fixed_ref;
+        *reference = fixed_ref * fix_config.time_scale;
         *bucket_frames = 0; /* keeps the original from ramping the reference toward its bucket */
+    }
+    if (fix_config.param_fps > 0.0f) {
+        /* Stop the game's own per-fps parameter update (same trick as the bucket counter) */
+        *(uint32_t *)(solver + BNM_OFS_PARAM_FRAMES) = 0;
     }
 
     fix_original(solver, dt, step_out, frame_norm_out, scaled_dt_out);
+
+    if (fix_config.param_fps > 0.0f) {
+        float want = 1.0f / fix_config.param_fps;
+        float *param_dt = (float *)(solver + BNM_OFS_PARAM_DT);
+        if (*param_dt != want && *(uint32_t *)(solver + BNM_OFS_PARAM_SET_COUNT) != 0) {
+            *param_dt = want;
+            fix_apply_param_rate(solver);
+        }
+    }
 
     fix_stats.last_game_smoothed = *smoothed;
     if (fix_config.enabled) {
@@ -204,12 +241,14 @@ static bool FIX_Load(const FIX_HostAPI *host)
     if (!fix_original) {
         return false;
     }
+    fix_apply_param_rate = (BNM_ApplyParamRateFunc)(host->image_base + (BNM_VA_APPLY_PARAM_RATE - 0x140000000ull));
     FIX_LoadConfig();
     memset(&fix_stats, 0, sizeof(fix_stats));
     memset(&fix_track, 0, sizeof(fix_track));
     fix_next_log_ms = 0;
-    host->Log("cloth: logic loaded, enabled=%d min_dt=%g max_dt=%g log_interval=%d", fix_config.enabled,
-              fix_config.min_dt, fix_config.max_dt, fix_config.log_interval);
+    host->Log("cloth: logic loaded, enabled=%d min_dt=%g max_dt=%g time_scale=%g param_fps=%g log_interval=%d",
+              fix_config.enabled, fix_config.min_dt, fix_config.max_dt, fix_config.time_scale, fix_config.param_fps,
+              fix_config.log_interval);
     return true;
 }
 
