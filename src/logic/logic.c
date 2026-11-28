@@ -1,0 +1,182 @@
+/*
+ * ff16fix_logic.dll: hot-reloadable cloth fix logic.
+ *
+ * Bonamik's timestep estimator (0x1408b6674) smooths the frame time, snaps the
+ * frame rate to the nearest of {20, 30, 40, 50, 60} fps and slowly ramps the
+ * solver's reference timestep (solver+0x2afc) toward 1/bucket. The integrator
+ * then steps by (authoredFps/baseFps) * referenceDt per frame, regardless of
+ * how much real time passed. Above 60 fps (and between buckets) cloth runs at
+ * the wrong speed: at 120 fps every frame advances 1/60 s of cloth time.
+ *
+ * Fix: before the original runs, set the reference timestep to the smoothed
+ * real frame time (with a much lower floor than the game's 1/120) and reset
+ * the bucket stability counter so the original's ramp never overrides it.
+ *
+ * ff16fix.ini (next to the DLLs; edits trigger a reload):
+ *   [cloth]
+ *   enabled=1        ; 0 = observe only
+ *   min_dt=0.002     ; smallest frame time used (500 fps)
+ *   max_dt=0.1       ; largest frame time used (10 fps), same as the game
+ *   log_interval=5   ; seconds between stats lines, 0 = off
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../ff16fix.h"
+
+/* Bonamik solver field offsets (solver = sim + 0x7a0). */
+#define BNM_OFS_BUCKET_FRAMES 0x2af4 /* uint32: frames the fps bucket has been stable */
+#define BNM_OFS_SMOOTHED_DT 0x2af8   /* float: smoothed frame time */
+#define BNM_OFS_REFERENCE_DT 0x2afc  /* float: reference timestep fed to the integrator */
+#define BNM_OFS_BUCKET_TARGET_DT 0x2b08 /* float: 1 / bucket fps the game ramps toward */
+#define BNM_OFS_SMOOTH_ALPHA 0x8fc   /* float: smoothing factor (clamped to [0.1, 1]) */
+
+typedef struct FIX_ClothConfig
+{
+    bool enabled;
+    float min_dt;
+    float max_dt;
+    int log_interval;
+} FIX_ClothConfig;
+
+typedef struct FIX_ClothStats
+{
+    volatile LONG calls;
+    float last_dt;
+    float last_game_ref;
+    float last_fixed_ref;
+    float last_step;
+    float last_norm;
+    float last_game_smoothed;
+} FIX_ClothStats;
+
+static const FIX_HostAPI *fix_host;
+static FIX_BnmUpdateTimestepFunc fix_original;
+static FIX_ClothConfig fix_config;
+static FIX_ClothStats fix_stats;
+static volatile LONG64 fix_next_log_ms;
+
+static float FIX_ReadIniFloat(const char *key, float def)
+{
+    char buf[64];
+    char defbuf[64];
+    snprintf(defbuf, sizeof(defbuf), "%g", def);
+    GetPrivateProfileStringA("cloth", key, defbuf, buf, sizeof(buf), fix_host->ini_path);
+    return (float)atof(buf);
+}
+
+static void FIX_LoadConfig(void)
+{
+    fix_config.enabled = GetPrivateProfileIntA("cloth", "enabled", 1, fix_host->ini_path) != 0;
+    fix_config.min_dt = FIX_ReadIniFloat("min_dt", 0.002f);
+    fix_config.max_dt = FIX_ReadIniFloat("max_dt", 0.1f);
+    fix_config.log_interval = GetPrivateProfileIntA("cloth", "log_interval", 5, fix_host->ini_path);
+    if (fix_config.min_dt <= 0.0f) {
+        fix_config.min_dt = 0.002f;
+    }
+    if (fix_config.max_dt < fix_config.min_dt) {
+        fix_config.max_dt = fix_config.min_dt;
+    }
+}
+
+static float FIX_Clamp(float v, float lo, float hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static void FIX_MaybeLog(void)
+{
+    LONG64 now, due;
+    if (fix_config.log_interval <= 0) {
+        return;
+    }
+    now = (LONG64)GetTickCount64();
+    due = fix_next_log_ms;
+    if (now < due || InterlockedCompareExchange64(&fix_next_log_ms, now + fix_config.log_interval * 1000, due) != due) {
+        return;
+    }
+    fix_host->Log("cloth: %s calls=%ld dt=%.5f (%.1f fps) gameRef=%.5f (%.1f fps) fixedRef=%.5f step=%.5f norm=%.4f",
+                  fix_config.enabled ? "fix" : "observe", InterlockedExchange(&fix_stats.calls, 0),
+                  fix_stats.last_dt, fix_stats.last_dt > 0 ? 1.0f / fix_stats.last_dt : 0.0f,
+                  fix_stats.last_game_ref, fix_stats.last_game_ref > 0 ? 1.0f / fix_stats.last_game_ref : 0.0f,
+                  fix_stats.last_fixed_ref, fix_stats.last_step, fix_stats.last_norm);
+}
+
+static void FIX_BnmUpdateTimestep(uint8_t *solver, float *dt, float *step_out, float *frame_norm_out,
+                                  float *scaled_dt_out)
+{
+    float *smoothed = (float *)(solver + BNM_OFS_SMOOTHED_DT);
+    float *reference = (float *)(solver + BNM_OFS_REFERENCE_DT);
+    uint32_t *bucket_frames = (uint32_t *)(solver + BNM_OFS_BUCKET_FRAMES);
+    float raw = *dt;
+    float fixed_ref = 0.0f;
+
+    if (fix_config.enabled) {
+        /* Same exponential smoothing as the game, minus the 1/120 floor and fps buckets. */
+        float alpha = FIX_Clamp(*(float *)(solver + BNM_OFS_SMOOTH_ALPHA), 0.0f, 1.0f);
+        float prev = *smoothed;
+        if (alpha < 0.1f) {
+            alpha = 0.1f;
+        }
+        if (!(prev > 0.0f) || prev > 1.0f) {
+            prev = raw;
+        }
+        fixed_ref = prev + alpha * (FIX_Clamp(raw, fix_config.min_dt, fix_config.max_dt) - prev);
+        *reference = fixed_ref;
+        *bucket_frames = 0; /* keeps the original from ramping the reference toward its bucket */
+    }
+
+    fix_original(solver, dt, step_out, frame_norm_out, scaled_dt_out);
+
+    fix_stats.last_game_smoothed = *smoothed;
+    if (fix_config.enabled) {
+        *smoothed = fixed_ref; /* carry our unclamped smoothing into the next frame */
+    }
+    fix_stats.last_dt = raw;
+    /* With the fix on, the game's own choice is its bucket target; otherwise the live reference. */
+    fix_stats.last_game_ref = fix_config.enabled ? *(float *)(solver + BNM_OFS_BUCKET_TARGET_DT) : *reference;
+    fix_stats.last_fixed_ref = fixed_ref;
+    fix_stats.last_step = *step_out;
+    fix_stats.last_norm = *frame_norm_out;
+    InterlockedIncrement(&fix_stats.calls);
+    FIX_MaybeLog();
+}
+
+static bool FIX_Load(const FIX_HostAPI *host)
+{
+    fix_host = host;
+    fix_original = (FIX_BnmUpdateTimestepFunc)host->GetOriginal(FIX_HOOK_BNM_UPDATE_TIMESTEP);
+    if (!fix_original) {
+        return false;
+    }
+    FIX_LoadConfig();
+    memset(&fix_stats, 0, sizeof(fix_stats));
+    fix_next_log_ms = 0;
+    host->Log("cloth: logic loaded, enabled=%d min_dt=%g max_dt=%g log_interval=%d", fix_config.enabled,
+              fix_config.min_dt, fix_config.max_dt, fix_config.log_interval);
+    return true;
+}
+
+static void FIX_Unload(void)
+{
+    if (fix_host) {
+        fix_host->Log("cloth: logic unloaded");
+    }
+    fix_host = NULL;
+    fix_original = NULL;
+}
+
+static const FIX_Module fix_module = {
+    FIX_API_VERSION,
+    FIX_Load,
+    FIX_Unload,
+    FIX_BnmUpdateTimestep,
+};
+
+__declspec(dllexport) const FIX_Module *FIX_GetModule(void)
+{
+    return &fix_module;
+}
