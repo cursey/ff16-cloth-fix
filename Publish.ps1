@@ -2,7 +2,7 @@
 .SYNOPSIS
     Builds the mod and packs it into a zip that Reloaded-II can install.
 .DESCRIPTION
-    Writes Publish/ff16.clothfix.zip. Drag the zip onto the Reloaded-II window to install it.
+    Writes Publish/ff16.clothfix.zip, which holds the ff16.clothfix mod folder for Reloaded-II's Mods folder.
     The build goes to a private folder, so the copy in your Reloaded-II Mods folder is left alone.
 #>
 $ErrorActionPreference = 'Stop'
