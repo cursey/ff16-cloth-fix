@@ -14,7 +14,8 @@ namespace FF16ClothFix;
 /// distance between the two is how far the cloth hangs off its animation, in model space.
 /// The lag itself is how far each simulated bone's animated pose moved between the moment the
 /// rendered cloth pose stands for (a blend of the last two steps' inputs) and now. Vanilla, which
-/// simulates every call, has none.
+/// simulates every call, has none. Measured relative to each bone's chain root, as the fix blends,
+/// it is how far the bone's animation moved within that chain.
 /// </remarks>
 public sealed unsafe class LagTrace(Action<string> log)
 {
@@ -30,7 +31,7 @@ public sealed unsafe class LagTrace(Action<string> log)
     public void Begin(BonamikSolver* solver)
     {
         var lag = _solvers.GetOrAdd((nint)solver, static _ => new SolverLag());
-        lag.Begin(solver->Particles);
+        lag.Begin(solver);
     }
 
     /// <summary>Records the solver's own output, before the fix blends it.</summary>
@@ -75,9 +76,15 @@ public sealed unsafe class LagTrace(Action<string> log)
         private readonly Histogram _solved = new();
         private readonly Histogram _bodySpeed = new();
         private readonly Histogram _lag = new();
+        private readonly Histogram _chainLag = new();
         private Vector3[] _animated = [];
         private Vector3[] _animatedAtStep = [];
         private Vector3[] _animatedAtPreviousStep = [];
+        private Vector3[] _chainAnimated = [];
+        private Vector3[] _chainAnimatedAtStep = [];
+        private Vector3[] _chainAnimatedAtPreviousStep = [];
+        private int[] _chainRoots = [];
+        private nint _chainRootsParticles;
         private int _stepsCaptured;
         private Vector3[] _previousAnimated = [];
         private Vector3[] _solverOutput = [];
@@ -100,12 +107,16 @@ public sealed unsafe class LagTrace(Action<string> log)
 
         public long LastCallTicks { get; private set; }
 
-        public void Begin(ReadOnlySpan<BonamikParticle> particles)
+        public void Begin(BonamikSolver* solver)
         {
+            var particles = solver->Particles;
             lock (_lock)
             {
                 if (particles.Length != _animated.Length)
                 {
+                    _chainAnimated = new Vector3[particles.Length];
+                    _chainAnimatedAtStep = new Vector3[particles.Length];
+                    _chainAnimatedAtPreviousStep = new Vector3[particles.Length];
                     _animated = new Vector3[particles.Length];
                     _previousAnimated = new Vector3[particles.Length];
                     _solverOutput = new Vector3[particles.Length];
@@ -119,6 +130,22 @@ public sealed unsafe class LagTrace(Action<string> log)
                 (_previousAnimated, _animated) = (_animated, _previousAnimated);
                 for (var i = 0; i < particles.Length; i++)
                     _animated[i] = particles[i].OutputPosition;
+
+                if ((nint)solver->ParticleArray != _chainRootsParticles || _chainRoots.Length != particles.Length)
+                {
+                    _chainRoots = ParticleTree.FindChainRoots(solver);
+                    _chainRootsParticles = (nint)solver->ParticleArray;
+                }
+
+                // Each bone's animated position in its chain root's animated frame.
+                for (var i = 0; i < particles.Length; i++)
+                {
+                    var root = _chainRoots[i];
+                    ref readonly var frame = ref particles[root >= 0 ? root : i].Output;
+                    _chainAnimated[i] = root >= 0
+                        ? Vector3.Transform(_animated[i] - frame.Position, Quaternion.Conjugate(Quaternion.Normalize(frame.Rotation)))
+                        : _animated[i];
+                }
 
                 _hasSolverOutput = false;
             }
@@ -156,6 +183,8 @@ public sealed unsafe class LagTrace(Action<string> log)
                 {
                     (_animatedAtPreviousStep, _animatedAtStep) = (_animatedAtStep, _animatedAtPreviousStep);
                     _animated.AsSpan().CopyTo(_animatedAtStep);
+                    (_chainAnimatedAtPreviousStep, _chainAnimatedAtStep) = (_chainAnimatedAtStep, _chainAnimatedAtPreviousStep);
+                    _chainAnimated.AsSpan().CopyTo(_chainAnimatedAtStep);
                     _stepsCaptured = Math.Min(_stepsCaptured + 1, 2);
                 }
 
@@ -190,6 +219,11 @@ public sealed unsafe class LagTrace(Action<string> log)
                             ? Vector3.Lerp(_animatedAtPreviousStep[i], _animatedAtStep[i], update.Blend)
                             : _animatedAtStep[i];
                         _lag.Add(Vector3.Distance(shownAnimation, animated));
+
+                        var shownChainAnimation = blended
+                            ? Vector3.Lerp(_chainAnimatedAtPreviousStep[i], _chainAnimatedAtStep[i], update.Blend)
+                            : _chainAnimatedAtStep[i];
+                        _chainLag.Add(Vector3.Distance(shownChainAnimation, _chainAnimated[i]));
                     }
 
                     if (particle.Kind == 0)
@@ -247,7 +281,7 @@ public sealed unsafe class LagTrace(Action<string> log)
                     _particles, _simulated, _carried,
                     _calls / seconds, _steps / seconds,
                     _calls > 0 ? (float)_idleCalls / _calls : 0f, _calls > 0 ? (float)_multiStepCalls / _calls : 0f,
-                    _lag.Summary(), _rendered.Summary(), _solved.Summary(), _bodySpeed.Summary(),
+                    _lag.Summary(), _chainLag.Summary(), _rendered.Summary(), _solved.Summary(), _bodySpeed.Summary(),
                     _carryWeightCount > 0 ? _carryWeightSum / _carryWeightCount : 0f, _carryWeightMax,
                     _rootTurnSamples > 0 ? (float)(_rootTurnSeen / _rootTurnSamples) : 0f,
                     _rootTurnSamples > 0 ? (float)(_rootTurnActual / _rootTurnSamples) : 0f);
@@ -262,6 +296,7 @@ public sealed unsafe class LagTrace(Action<string> log)
                 _solved.Clear();
                 _bodySpeed.Clear();
                 _lag.Clear();
+                _chainLag.Clear();
                 return report;
             }
         }
@@ -284,14 +319,14 @@ public sealed unsafe class LagTrace(Action<string> log)
     private readonly record struct LagReport(
         int Particles, int Simulated, int Carried,
         float CallRate, float StepRate, float IdleCallShare, float MultiStepCallShare,
-        Histogram.Percentiles Lag, Histogram.Percentiles Rendered, Histogram.Percentiles Solved, Histogram.Percentiles BodySpeed,
+        Histogram.Percentiles Lag, Histogram.Percentiles ChainLag, Histogram.Percentiles Rendered, Histogram.Percentiles Solved, Histogram.Percentiles BodySpeed,
         float CarryWeightMean, float CarryWeightMax,
         float RootTurnSeen, float RootTurnActual)
     {
         public override string ToString() =>
             $"{Particles} particles ({Simulated} simulated, {Carried} carried), {CallRate:F0} calls/s, {StepRate:F0} steps/s " +
             $"({IdleCallShare:P0} of calls without a step, {MultiStepCallShare:P0} with several); " +
-            $"body moved since the shown pose {Lag.InMillimetres()}; off animation rendered {Rendered.InMillimetres()}, solver output {Solved.InMillimetres()}; " +
+            $"body moved since the shown pose {Lag.InMillimetres()}, within the chain {ChainLag.InMillimetres()}; off animation rendered {Rendered.InMillimetres()}, solver output {Solved.InMillimetres()}; " +
             $"body speed {BodySpeed.P50:F2}/{BodySpeed.P95:F2}/{BodySpeed.Max:F2} m/s; " +
             $"carry weight mean {CarryWeightMean:F2} max {CarryWeightMax:F2}; " +
             $"root turn per step: carry sees {RootTurnSeen:F2} deg of {RootTurnActual:F2} deg";

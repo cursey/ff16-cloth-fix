@@ -181,18 +181,18 @@ public sealed unsafe class ClothFix : IDisposable
 
             solve(solver, step, flag);
             if (settings.Interpolate)
-                state.Poses.Capture(solver->Particles);
+                state.Poses.Capture(solver->Particles, state.ChainRoots(solver), state.Animation.Animated);
         }
 
         if (settings.TraceLag)
             _lagTrace.RecordSolverOutput(solver);
 
         var blend = smooth ? Math.Clamp(state.Accumulator / step, 0f, 1f) : 1f;
-        var (blended, animated) = smooth
-            ? state.Poses.Blend(solver->Particles, blend, stepped: steps > 0)
+        var (blended, animated, anchored) = smooth
+            ? state.Poses.Blend(solver->Particles, state.Animation.Animated, blend, stepped: steps > 0)
             : default;
 
-        _statistics.AddUpdate(dt, droppedTime, steps, blended, animated);
+        _statistics.AddUpdate(dt, droppedTime, steps, blended, animated, anchored);
         return new SolverUpdate(true, steps, blend, blended, animated);
     }
 
