@@ -30,7 +30,14 @@ Measured on one solver over each wall-clock second at about 235 fps. The step is
 | game (`enabled=0`) | 233 | 1.00 s | 5.8 s (3.9x too fast) |
 | fixed (`enabled=1`) | 235 | 1.00 s | 1.5 s (correct) |
 
-This verifies the timestep only. Whether the cloth *looks* right (stiffness at 4x smaller steps than any shipped setting) still needs an in-game check.
+This verifies the timestep only. **In game at ~200 fps the cloth still looks fast with this fix on**, so there is a second fps input.
+
+### Second fps input (in progress)
+
+Each character carries cloth tuning sets authored per frame rate (for example 15, 60 and 240 fps). The game blends them from a measured fps that only updates after 10 identical readings, which rarely happens with vsync off. Two debug settings in the ini help narrow this down:
+
+- `time_scale`: multiplies the cloth timestep. Use 0.25 to prove the hook drives what you see.
+- `param_fps`: forces the blend for that fps. 60 is the set tuned against a correct step.
 
 ## Build
 
