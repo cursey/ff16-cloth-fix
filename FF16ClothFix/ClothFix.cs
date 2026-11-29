@@ -25,6 +25,9 @@ public sealed unsafe class ClothFix : IDisposable
     /// <summary>A solver not updated for this long is assumed destroyed and its state dropped.</summary>
     private static readonly TimeSpan StaleSolverAge = TimeSpan.FromSeconds(5);
 
+    /// <summary>How long after the fix is switched on the fields are logged again, once the mod has run for a while.</summary>
+    private static readonly TimeSpan SettledSnapshotDelay = TimeSpan.FromSeconds(3);
+
     /// <summary>
     /// Blending only pays off when the game updates a solver more often than it steps; at about one
     /// update per step (30 fps cutscenes, characters updated at a reduced rate) it only adds lag.
@@ -35,6 +38,9 @@ public sealed unsafe class ClothFix : IDisposable
     /// <summary>...and blends again once it drops below this one, so a frame rate near the boundary doesn't flip it back and forth.</summary>
     private const float ResumeBlendingCallInterval = 0.85f;
 
+    /// <summary>Particles first seen animated by the game after this many updates of their solver are counted in the stats as late.</summary>
+    private const int LateLatchUpdates = 30;
+
     /// <summary>Smoothing factor for each solver's average time between updates.</summary>
     private const float CallIntervalSmoothing = 0.1f;
 
@@ -42,8 +48,10 @@ public sealed unsafe class ClothFix : IDisposable
     private readonly ClothStatistics _statistics = new();
     private readonly ResetTrace _resetTrace;
     private readonly LagTrace _lagTrace;
+    private readonly FieldSnapshot _snapshot;
     private readonly Action<string> _log;
     private readonly Timer _housekeeping;
+    private readonly Timer _settledSnapshot;
 
     private ClothSettings _settings;
     private IHook<BonamikFunctions.Solve>? _solveHook;
@@ -56,7 +64,9 @@ public sealed unsafe class ClothFix : IDisposable
         _settings = settings;
         _resetTrace = new ResetTrace(log);
         _lagTrace = new LagTrace(log);
+        _snapshot = new FieldSnapshot(log);
         _housekeeping = new Timer(_ => DoHousekeeping());
+        _settledSnapshot = new Timer(_ => _snapshot.Take("on, settled"));
         ScheduleHousekeeping(settings);
     }
 
@@ -66,10 +76,17 @@ public sealed unsafe class ClothFix : IDisposable
         get => Volatile.Read(ref _settings);
         set
         {
-            Volatile.Write(ref _settings, value);
+            var previous = Interlocked.Exchange(ref _settings, value);
             _solvers.Clear();
             _lagTrace.Clear();
             ScheduleHousekeeping(value);
+
+            // Switching the fix off and on is known to cure some misbehaviour: log what each side leaves in the solvers.
+            if (previous.Enabled != value.Enabled)
+            {
+                _snapshot.Take(value.Enabled ? "on" : "off");
+                _settledSnapshot.Change(value.Enabled ? SettledSnapshotDelay : Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            }
         }
     }
 
@@ -104,12 +121,19 @@ public sealed unsafe class ClothFix : IDisposable
         _updateTimestepHook?.Enable();
     }
 
-    public void Dispose() => _housekeeping.Dispose();
+    public void Dispose()
+    {
+        _housekeeping.Dispose();
+        _settledSnapshot.Dispose();
+    }
 
     /// <summary>Solver entry, called once per cloth update.</summary>
     private void Solve(BonamikSolver* solver, float dt, byte flag)
     {
         var settings = Settings;
+        if (_snapshot.IsPending)
+            _snapshot.Capture(solver, _solvers.GetValueOrDefault((nint)solver));
+
         if (!settings.TraceResets && !settings.TraceLag)
         {
             Update(solver, dt, flag, settings);
@@ -138,12 +162,18 @@ public sealed unsafe class ClothFix : IDisposable
 
         if (!settings.UsesFixedRate || !(dt > 1e-8f)) // also passes NaN through
         {
+            if (settings.UsesFixedRate)
+                _statistics.AddPausedCall(live: _solvers.ContainsKey((nint)solver));
+
             solve(solver, dt, flag);
             return SolverUpdate.GameTiming(dt);
         }
 
         var state = _solvers.GetOrAdd((nint)solver, static _ => new SolverState());
         state.LastUpdateTicks = Environment.TickCount64;
+        _statistics.AddFrameTime(dt, state.LastFrameTime);
+        state.LastFrameTime = dt;
+        state.Updates++;
 
         var step = settings.FixedStep;
         state.Accumulator += dt;
@@ -173,7 +203,9 @@ public sealed unsafe class ClothFix : IDisposable
             state.Accumulator = 0f;
         }
 
-        state.Animation.Save(solver->Particles);
+        var latched = state.Animation.Save(solver->Particles);
+        if (state.Updates > LateLatchUpdates)
+            _statistics.AddLateLatches(latched);
 
         if (steps == 0)
         {

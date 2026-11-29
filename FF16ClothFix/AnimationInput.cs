@@ -41,8 +41,10 @@ public sealed class AnimationInput
     public bool IsAnimatedByGame(int index) => _animatedByGame[index];
 
     /// <summary>Saves the animated pose and the input history, before the solver runs.</summary>
-    public void Save(ReadOnlySpan<BonamikParticle> particles)
+    /// <returns>How many particles this call first showed to be animated by the game.</returns>
+    public int Save(ReadOnlySpan<BonamikParticle> particles)
     {
+        var latched = 0;
         if (particles.Length != _animated.Length)
         {
             _animated = new BonamikTransform[particles.Length];
@@ -58,8 +60,13 @@ public sealed class AnimationInput
             _animated[i] = particle.Output;
             _history[i] = particle.InputHistory;
             if (_hasLastOutput && !_animatedByGame[i] && !BitwiseEquals(particle.Output, _lastOutput[i]))
+            {
                 _animatedByGame[i] = true;
+                latched++;
+            }
         }
+
+        return latched;
     }
 
     /// <summary>Records the output the call leaves for the bone writer, after any blending.</summary>

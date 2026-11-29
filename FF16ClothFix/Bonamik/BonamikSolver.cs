@@ -10,6 +10,8 @@ namespace FF16ClothFix.Bonamik;
 [StructLayout(LayoutKind.Explicit)]
 public unsafe struct BonamikSolver
 {
+    public const int LiveParameterCount = 29;
+
     /// <summary>World position of the character root at the last simulated substep (0x1408BAB1C).</summary>
     [FieldOffset(0x10)] public Vector3 RootPosition;
 
@@ -24,6 +26,9 @@ public unsafe struct BonamikSolver
 
     /// <summary>Live tuning: per-group weight of the root-rotation carry (0x1408B7700), indexed by <see cref="BonamikParticle.CarryGroup"/>.</summary>
     [FieldOffset(0xE80)] public fixed float CarryGroupWeights[64];
+
+    /// <summary>The per-fps tuning sets blended for <see cref="ParameterFrameTime"/> (0x1408B7B90).</summary>
+    [FieldOffset(0x17E4)] public fixed float LiveParameters[LiveParameterCount];
 
     /// <summary>Live tuning: overall weight of the root-rotation carry.</summary>
     [FieldOffset(0x1810)] public float CarryWeight;

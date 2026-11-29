@@ -23,6 +23,12 @@ public sealed unsafe class SolverState
 
     public AnimationInput Animation { get; } = new();
 
+    /// <summary>Updates since this state was created.</summary>
+    public long Updates { get; set; }
+
+    /// <summary>The frame time of the last update, in seconds.</summary>
+    public float LastFrameTime { get; set; }
+
     /// <summary><see cref="Environment.TickCount64"/> of the last update, for pruning destroyed solvers.</summary>
     public long LastUpdateTicks { get; set; }
 
