@@ -160,10 +160,14 @@ public sealed unsafe class ClothFix : IDisposable
     {
         var solve = _solveHook!.OriginalFunction;
 
-        if (!settings.UsesFixedRate || !(dt > 1e-8f)) // also passes NaN through
+        var paused = !(dt > 1e-8f); // also NaN
+        if (settings.UsesFixedRate && paused && _solvers.TryGetValue((nint)solver, out var pausedState))
+            return Hold(solver, dt, flag, pausedState, settings);
+
+        if (!settings.UsesFixedRate || paused)
         {
             if (settings.UsesFixedRate)
-                _statistics.AddPausedCall(live: _solvers.ContainsKey((nint)solver));
+                _statistics.AddPausedCall(live: false);
 
             solve(solver, dt, flag);
             return SolverUpdate.GameTiming(dt);
@@ -234,6 +238,34 @@ public sealed unsafe class ClothFix : IDisposable
 
         _statistics.AddUpdate(dt, droppedTime, steps, blended, animated, anchored);
         return new SolverUpdate(true, steps, blend, blended, animated);
+    }
+
+    /// <summary>
+    /// Handles a call the game makes with no time to simulate, on a pause or hit-stop, like a call between
+    /// steps: the input history shift is undone and the blended pose is shown again. Passed straight to the
+    /// game, the call would shift the history and show the last step's pose, which the next update would
+    /// take for the game's animation of every simulated particle.
+    /// </summary>
+    /// <remarks>The solver's time and update rate are left alone, and so is a pending reset, which the game snaps to animation without stepping.</remarks>
+    private SolverUpdate Hold(BonamikSolver* solver, float dt, byte flag, SolverState state, ClothSettings settings)
+    {
+        _statistics.AddPausedCall(live: true);
+
+        var latched = state.Animation.Save(solver->Particles);
+        if (state.Updates > LateLatchUpdates)
+            _statistics.AddLateLatches(latched);
+
+        _solveHook!.OriginalFunction(solver, dt, flag);
+        state.Animation.RestoreHistory(solver->Particles);
+
+        var smooth = settings.Interpolate && state.Blending && solver->ResetFlags.ResetPending == 0;
+        var blend = smooth ? Math.Clamp(state.Accumulator / settings.FixedStep, 0f, 1f) : 1f;
+        var (blended, animated, _) = smooth
+            ? state.Poses.Blend(solver->Particles, state.Animation, blend, stepped: false)
+            : default;
+        state.Animation.SaveOutput(solver->Particles);
+
+        return new SolverUpdate(true, 0, blend, blended, animated);
     }
 
     /// <summary>
