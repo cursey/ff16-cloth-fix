@@ -23,6 +23,8 @@ public sealed unsafe class SolverState
 
     public AnimationInput Animation { get; } = new();
 
+    public OutputJitter Jitter { get; } = new();
+
     /// <summary>Updates since this state was created.</summary>
     public long Updates { get; set; }
 

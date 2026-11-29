@@ -18,6 +18,8 @@ public sealed class ClothStatistics
     private long _pausedCalls;
     private long _pausedLiveCalls;
     private long _lateLatches;
+    private long _movingOutputs;
+    private long _reversedOutputs;
     private int _minFrameTimeBits = int.MaxValue;
     private int _maxFrameTimeBits;
     private int _finestFrameTimeChangeBits = int.MaxValue;
@@ -50,6 +52,16 @@ public sealed class ClothStatistics
     {
         if (count > 0)
             Interlocked.Add(ref _lateLatches, count);
+    }
+
+    /// <summary>Records <see cref="OutputJitter.Measure"/> for one call.</summary>
+    public void AddJitter(int moving, int reversed)
+    {
+        if (moving == 0)
+            return;
+
+        Interlocked.Add(ref _movingOutputs, moving);
+        Interlocked.Add(ref _reversedOutputs, reversed);
     }
 
     /// <summary>
@@ -89,12 +101,15 @@ public sealed class ClothStatistics
         var minFrameTime = TakeMilliseconds(ref _minFrameTimeBits, int.MaxValue);
         var maxFrameTime = TakeMilliseconds(ref _maxFrameTimeBits, 0);
         var finestChange = TakeMilliseconds(ref _finestFrameTimeChangeBits, int.MaxValue);
+        var moving = Interlocked.Exchange(ref _movingOutputs, 0);
+        var reversed = Interlocked.Exchange(ref _reversedOutputs, 0);
 
         // Steps per second of fed frame time should equal the simulation rate; less means time was dropped.
         return $"{solverCount} solvers, {updates:F0} updates/s, {steps:F0} fixed steps/s for {frameTime:F1} s/s of frame time " +
                $"({(frameTime > 0 ? steps / frameTime : 0):F1} steps per solver-second, {droppedTime:F1} s/s dropped after hitches), " +
                $"{PerSecond(ref _blendedParticles):F0} particles blended/s ({PerSecond(ref _anchoredParticles):F0} following their chain root), " +
-               $"{PerSecond(ref _animatedParticles):F0} animated/s; " +
+               $"{PerSecond(ref _animatedParticles):F0} animated/s, " +
+               $"{(moving > 0 ? 100.0 * reversed / moving : 0):F1}% of {moving / seconds:F0} bone moves/s turned back; " +
                $"dt {minFrameTime:F2}-{maxFrameTime:F2} ms (finest change {finestChange:F4} ms), " +
                $"{PerSecond(ref _pausedCalls):F0} paused calls/s ({PerSecond(ref _pausedLiveCalls):F0} on live solvers), " +
                $"{PerSecond(ref _lateLatches):F1} late animated latches/s";

@@ -40,6 +40,9 @@ public sealed class AnimationInput
     /// </summary>
     public bool IsAnimatedByGame(int index) => _animatedByGame[index];
 
+    /// <summary>How many particles <see cref="IsAnimatedByGame"/>, for logs.</summary>
+    public int AnimatedByGameCount => _animatedByGame.Count(animated => animated);
+
     /// <summary>Saves the animated pose and the input history, before the solver runs.</summary>
     /// <returns>How many particles this call first showed to be animated by the game.</returns>
     public int Save(ReadOnlySpan<BonamikParticle> particles)

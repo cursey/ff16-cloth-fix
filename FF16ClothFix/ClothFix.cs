@@ -25,9 +25,6 @@ public sealed unsafe class ClothFix : IDisposable
     /// <summary>A solver not updated for this long is assumed destroyed and its state dropped.</summary>
     private static readonly TimeSpan StaleSolverAge = TimeSpan.FromSeconds(5);
 
-    /// <summary>How long after the fix is switched on the fields are logged again, once the mod has run for a while.</summary>
-    private static readonly TimeSpan SettledSnapshotDelay = TimeSpan.FromSeconds(3);
-
     /// <summary>
     /// Blending only pays off when the game updates a solver more often than it steps; at about one
     /// update per step (30 fps cutscenes, characters updated at a reduced rate) it only adds lag.
@@ -51,7 +48,6 @@ public sealed unsafe class ClothFix : IDisposable
     private readonly FieldSnapshot _snapshot;
     private readonly Action<string> _log;
     private readonly Timer _housekeeping;
-    private readonly Timer _settledSnapshot;
 
     private ClothSettings _settings;
     private IHook<BonamikFunctions.Solve>? _solveHook;
@@ -66,7 +62,6 @@ public sealed unsafe class ClothFix : IDisposable
         _lagTrace = new LagTrace(log);
         _snapshot = new FieldSnapshot(log);
         _housekeeping = new Timer(_ => DoHousekeeping());
-        _settledSnapshot = new Timer(_ => _snapshot.Take("on, settled"));
         ScheduleHousekeeping(settings);
     }
 
@@ -76,17 +71,17 @@ public sealed unsafe class ClothFix : IDisposable
         get => Volatile.Read(ref _settings);
         set
         {
-            var previous = Interlocked.Exchange(ref _settings, value);
+            // Switching the fix off and on is known to cure some misbehaviour: log what each side leaves in the
+            // solvers. Any change also throws away the mod's own state, so log that first.
+            var previous = Settings;
+            _snapshot.LogModState("before config change", _solvers);
+            if (previous.Enabled != value.Enabled)
+                _snapshot.Take(value.Enabled ? "on" : "off", awaitSettled: value.Enabled);
+
+            Volatile.Write(ref _settings, value);
             _solvers.Clear();
             _lagTrace.Clear();
             ScheduleHousekeeping(value);
-
-            // Switching the fix off and on is known to cure some misbehaviour: log what each side leaves in the solvers.
-            if (previous.Enabled != value.Enabled)
-            {
-                _snapshot.Take(value.Enabled ? "on" : "off");
-                _settledSnapshot.Change(value.Enabled ? SettledSnapshotDelay : Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-            }
         }
     }
 
@@ -121,11 +116,7 @@ public sealed unsafe class ClothFix : IDisposable
         _updateTimestepHook?.Enable();
     }
 
-    public void Dispose()
-    {
-        _housekeeping.Dispose();
-        _settledSnapshot.Dispose();
-    }
+    public void Dispose() => _housekeeping.Dispose();
 
     /// <summary>Solver entry, called once per cloth update.</summary>
     private void Solve(BonamikSolver* solver, float dt, byte flag)
@@ -178,6 +169,8 @@ public sealed unsafe class ClothFix : IDisposable
         _statistics.AddFrameTime(dt, state.LastFrameTime);
         state.LastFrameTime = dt;
         state.Updates++;
+        if (state.Updates == FieldSnapshot.SettledUpdates)
+            _snapshot.CaptureSettled(solver, state);
 
         var step = settings.FixedStep;
         state.Accumulator += dt;
@@ -235,6 +228,8 @@ public sealed unsafe class ClothFix : IDisposable
             ? state.Poses.Blend(solver->Particles, state.Animation, blend, stepped: steps > 0)
             : default;
         state.Animation.SaveOutput(solver->Particles);
+        var (moving, reversed) = state.Jitter.Measure(solver->Particles);
+        _statistics.AddJitter(moving, reversed);
 
         _statistics.AddUpdate(dt, droppedTime, steps, blended, animated, anchored);
         return new SolverUpdate(true, steps, blend, blended, animated);
@@ -246,7 +241,11 @@ public sealed unsafe class ClothFix : IDisposable
     /// game, the call would shift the history and show the last step's pose, which the next update would
     /// take for the game's animation of every simulated particle.
     /// </summary>
-    /// <remarks>The solver's time and update rate are left alone, and so is a pending reset, which the game snaps to animation without stepping.</remarks>
+    /// <remarks>
+    /// The solver's time and update rate are left alone. A pending reset waits for the next real step, as in the
+    /// game, which snaps the cloth to its animation meanwhile. The state isn't kept alive, so a pause longer than
+    /// <see cref="StaleSolverAge"/> drops it and the frozen cloth shows the last step's pose from then on.
+    /// </remarks>
     private SolverUpdate Hold(BonamikSolver* solver, float dt, byte flag, SolverState state, ClothSettings settings)
     {
         _statistics.AddPausedCall(live: true);
@@ -264,6 +263,8 @@ public sealed unsafe class ClothFix : IDisposable
             ? state.Poses.Blend(solver->Particles, state.Animation, blend, stepped: false)
             : default;
         state.Animation.SaveOutput(solver->Particles);
+        var (moving, reversed) = state.Jitter.Measure(solver->Particles);
+        _statistics.AddJitter(moving, reversed);
 
         return new SolverUpdate(true, 0, blend, blended, animated);
     }
